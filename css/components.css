@@ -93,10 +93,391 @@
 .map-container { height: 510px; min-height: 510px; background: #EAF1F5; border-radius: 8px; position: relative; overflow: hidden; }
 .leaflet-map { width: 100%; height: 100%; z-index: 1; }
 .leaflet-container { font-family: var(--font); }
-.hospital-marker { background: transparent; border: 0; }
-.hospital-marker-pin { width: 30px; height: 34px; display: grid; place-items: center; position: relative; color: #FFFFFF; background: var(--marker-color); border: 2px solid #FFFFFF; border-radius: 50% 50% 50% 4px; box-shadow: 0 2px 6px rgba(15,23,42,.35); transform: rotate(-45deg); }
-.hospital-marker-pin::after { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(255,255,255,.55); border-radius: 50%; }
-.hospital-marker-pin svg { width: 14px; height: 14px; fill: currentColor; transform: rotate(45deg); }
+.custom-hospital-pin {
+  background: transparent;
+  border: none;
+}
+.pin-teardrop {
+  --pin-color: #ffffff;
+  position: relative;
+  width: 50px;
+  height: 50px;
+  margin: 4px auto 0;
+  background: var(--pin-color);
+  border-radius: 50%;
+  padding: 4px;
+  box-sizing: border-box;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.25));
+  transition: transform 0.18s ease, filter 0.18s ease;
+}
+.pin-teardrop::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -11px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 11px solid transparent;
+  border-right: 11px solid transparent;
+  border-top: 15px solid var(--pin-color);
+  border-top-color: var(--pin-color);
+}
+.pin-teardrop--available {
+  --pin-color: #16a34a;
+}
+.pin-teardrop--moderate {
+  --pin-color: #f59e0b;
+}
+.pin-teardrop--full {
+  --pin-color: #dc2626;
+}
+.pin-teardrop--default {
+  --pin-color: #ffffff;
+}
+.custom-hospital-pin:hover .pin-teardrop,
+.custom-hospital-pin.is-selected .pin-teardrop {
+  transform: translateY(-2px) scale(1.08);
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.34));
+}
+.pin-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #fee2e2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+.pin-inner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pin-cross {
+  position: relative;
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.pin-cross::before,
+.pin-cross::after {
+  content: "";
+  position: absolute;
+  background: #dc2626;
+  border-radius: 2px;
+}
+.pin-cross::before {
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: 6px;
+  transform: translateY(-50%);
+}
+.pin-cross::after {
+  top: 0;
+  left: 50%;
+  width: 6px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+.pin-code-pill {
+  position: absolute;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-4px) scale(0.92);
+  padding: 2px 7px;
+  background: #FFFFFF;
+  color: #0F172A;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: 0.2px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.2);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 2;
+}
+.map-zoom-labels .pin-code-pill,
+.custom-hospital-pin:hover .pin-code-pill,
+.custom-hospital-pin.is-selected .pin-code-pill {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0) scale(1);
+}
+.custom-hospital-pin.is-selected .pin-code-pill {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.25), 0 3px 8px rgba(15, 23, 42, 0.22);
+}
+
+/* Directional Rotating & Pulsing User Location Marker */
+.user-location-pin {
+  background: transparent;
+  border: none;
+}
+.user-location-marker {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+.user-location-pulse {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(52, 120, 245, 0.28);
+  border: 1.5px solid rgba(52, 120, 245, 0.48);
+  animation: userRadarPulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+@keyframes userRadarPulse {
+  0% {
+    transform: scale(0.68);
+    opacity: 0.9;
+  }
+  75% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+.user-location-arrow {
+  position: relative;
+  z-index: 1;
+  width: 46px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: 50% 50%;
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.24));
+}
+.user-location-arrow img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Animated Expandable Hospital Preview Card on Map */
+.map-hospital-card {
+  position: absolute;
+  right: 12px;
+  bottom: 24px;
+  z-index: 6;
+  width: min(334px, calc(100% - 24px));
+  max-height: calc(100% - 68px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: var(--white);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.24), 0 4px 12px rgba(15, 23, 42, 0.1);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(14px) scale(0.94);
+  transform-origin: bottom right;
+  transition:
+    opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0.24s;
+}
+.map-hospital-card.is-open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+.map-card-banner {
+  position: relative;
+  width: 100%;
+  height: 120px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #0F172A 0%, #172554 56%, #0284C7 100%);
+}
+.map-card-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.map-card-banner-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #0F172A 0%, #172554 56%, #0284C7 100%);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.map-card-cross-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1.5px solid rgba(255, 255, 255, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(4px);
+}
+.map-card-cross-badge .pin-cross::before,
+.map-card-cross-badge .pin-cross::after {
+  background: #FFFFFF;
+}
+.map-card-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 23, 42, 0.68);
+  color: #FFFFFF;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(4px);
+}
+.map-card-close:hover {
+  background: rgba(15, 23, 42, 0.9);
+}
+.map-card-body {
+  padding: 12px 14px 14px;
+  display: grid;
+  gap: 9px;
+}
+.map-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.map-card-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #E0F2FE;
+  color: var(--blue-dark);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+.status-badge.osm-verified {
+  background: #E2E8F0;
+  color: #0F172A;
+}
+.map-card-title {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.map-card-type {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--blue-dark);
+  margin-top: -4px;
+}
+.map-card-address {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--slate);
+}
+.map-card-capacity {
+  background: var(--surface);
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.map-card-capacity-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--slate);
+}
+.map-card-capacity-row strong {
+  font-size: 14px;
+  color: var(--navy);
+}
+.map-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.map-card-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #F1F5F9;
+  border: 1px solid var(--border-light);
+  color: var(--navy);
+  font-size: 10px;
+  font-weight: 600;
+}
+.map-card-tag.is-unavailable {
+  opacity: 0.52;
+  text-decoration: line-through;
+}
+.map-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-light);
+}
+.map-card-route-stats {
+  min-width: 0;
+}
+.map-card-route-stats strong {
+  display: block;
+  font-size: 13px;
+  color: var(--navy);
+}
+.map-card-route-stats small {
+  display: block;
+  font-size: 10px;
+  color: var(--slate);
+}
+.map-card-route-btn {
+  min-height: 32px;
+  padding: 6px 11px;
+  font-size: 11px;
+  white-space: nowrap;
+}
 .offline-canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
 .map-overlay { position: absolute; top: 10px; left: 10px; z-index: 3; }
 .offline-badge { background: var(--navy); color: var(--white); border-radius: 6px; padding: 7px 9px; font-size: 11px; font-weight: 800; }
@@ -487,7 +868,38 @@
 .page.mobile-layout .hospital-list {
   max-height: none;
 }
+.page.mobile-layout .map-hospital-card {
+  left: 10px;
+  right: 10px;
+  bottom: 28px;
+  width: auto;
+  max-height: calc(100% - 74px);
+  border-radius: 14px;
+  transform-origin: bottom center;
+}
+.page.mobile-layout .map-card-banner {
+  height: 86px;
+}
+.page.mobile-layout .map-card-body {
+  padding: 10px 12px 12px;
+  gap: 7px;
+}
 @media (max-width: 900px) {
+  .map-hospital-card {
+    left: 10px;
+    right: 10px;
+    bottom: 28px;
+    width: auto;
+    max-height: calc(100% - 74px);
+    transform-origin: bottom center;
+  }
+  .map-card-banner {
+    height: 86px;
+  }
+  .map-card-body {
+    padding: 10px 12px 12px;
+    gap: 7px;
+  }
   .navigation-controls {
     display: grid;
     grid-template-columns: 1fr 1fr;

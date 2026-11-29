@@ -1,8 +1,13 @@
 // js/services/mapService.js
 
 import { storageService } from "./storageService.js";
+import { resolveCapacityStatus } from "../data/hospitals.js";
+import { USER_LOCATION_ICON_URL } from "../../assets/icons.js";
 
 const DEFAULT_TRAFFIC_API_KEY = "Td7NkxMVT7JOeJkDvMwLKPgnle0wtHrU";
+const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
+const OVERPASS_RADIUS_METERS = 5000;
+const OVERPASS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const STARTING_POINTS = [
   { name: "PLV Maysan Campus", lat: 14.7113, lng: 120.9734 },
@@ -70,7 +75,7 @@ function congestionLabel(factor) {
 
 const finite = (value, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, finite(value, min)));
-const statusColor = (status) => (status === "Available" ? "#10B981" : status === "Moderate" ? "#F59E0B" : "#EF4444");
+const statusColor = (status) => (status === "Available" ? "#16a34a" : status === "Moderate" ? "#f59e0b" : "#dc2626");
 
 function distanceKm(a, b) {
   const lat = (finite(a?.lat, 14.7011) + finite(b?.lat, 14.7011)) / 2;
@@ -217,6 +222,144 @@ function escapeHTML(value) {
   }[character]));
 }
 
+export function resolveOsmPhotoUrl(tags) {
+  if (!tags || typeof tags !== "object") return null;
+
+  const rawImage = typeof tags.image === "string" ? tags.image.trim() : "";
+  if (rawImage.startsWith("http")) {
+    return rawImage;
+  }
+
+  const rawCommons = typeof tags.wikimedia_commons === "string" ? tags.wikimedia_commons.trim() : "";
+  if (rawCommons) {
+    const fileName = rawCommons.replace(/^File:/i, "").trim();
+    if (fileName && !/^Category:/i.test(fileName)) {
+      return `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(fileName)}?width=200`;
+    }
+  }
+
+  return null;
+}
+
+export function derivePinCodeLabel(clinicName = "Hospital", code = "") {
+  const cleanCode = String(code || "").trim();
+  if (cleanCode && cleanCode.toUpperCase() !== "OSM") {
+    return cleanCode.slice(0, 10);
+  }
+  const cleanName = String(clinicName || "Hospital").trim();
+  const parenMatch = cleanName.match(/\(([A-Z0-9-]{2,8})\)/);
+  if (parenMatch) return parenMatch[1];
+
+  const words = cleanName
+    .replace(/[^A-Za-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) {
+    const initials = words
+      .filter((w) => !/^(of|the|and|in|at|de|city)$/i.test(w))
+      .map((w) => w[0].toUpperCase())
+      .join("")
+      .slice(0, 6);
+    if (initials.length >= 2) return initials;
+  }
+  return (words[0] || "HOSP").slice(0, 8).toUpperCase();
+}
+
+export function computeBearingDeg(from, to) {
+  if (!from || !to) return 0;
+  const lat1 = (finite(from.lat, 0) * Math.PI) / 180;
+  const lat2 = (finite(to.lat, 0) * Math.PI) / 180;
+  const dLng = ((finite(to.lng, 0) - finite(from.lng, 0)) * Math.PI) / 180;
+  if (Math.abs(lat2 - lat1) < 1e-9 && Math.abs(dLng) < 1e-9) return 0;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+export function createHospitalPin(photoUrl, clinicName = "Hospital", status = "default", code = "") {
+  const L = window.L;
+  const safeName = escapeHTML(clinicName || "Hospital");
+  const tier = resolveCapacityStatus(status);
+  const modifierClass = `pin-teardrop--${tier}`;
+  const pillLabel = escapeHTML(derivePinCodeLabel(clinicName, code));
+  const trimmedUrl = typeof photoUrl === "string" ? photoUrl.trim() : "";
+  const innerHtml = trimmedUrl
+    ? `<img src="${escapeHTML(trimmedUrl)}" alt="${safeName}" loading="lazy" onerror="this.onerror=null;const fallback=document.createElement('span');fallback.className='pin-cross';fallback.setAttribute('aria-hidden','true');this.replaceWith(fallback);">`
+    : `<span class="pin-cross" aria-hidden="true"></span>`;
+
+  return L.divIcon({
+    className: "custom-hospital-pin",
+    html: `<div class="pin-teardrop ${modifierClass}"><div class="pin-inner">${innerHtml}</div></div><span class="pin-code-pill">${pillLabel}</span>`,
+    iconSize: [56, 68],
+    iconAnchor: [28, 66],
+    popupAnchor: [0, -64]
+  });
+}
+
+export function createUserLocationIcon(bearingDeg = 0) {
+  const angle = finite(bearingDeg, 0);
+  return window.L.divIcon({
+    className: "user-location-pin",
+    html: `<div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true"></div></div>`,
+    iconSize: [56, 56],
+    iconAnchor: [28, 28],
+    popupAnchor: [0, -28]
+  });
+}
+
+function normalizeHospitalName(name) {
+  return String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+const GENERIC_HOSPITAL_WORDS = new Set([
+  "hospital", "medical", "center", "centre", "general", "clinic", "health", "station", "city", "the", "of", "and", "in"
+]);
+
+function significantHospitalTokens(name) {
+  return normalizeHospitalName(name)
+    .split(" ")
+    .filter((token) => token.length > 1 && !GENERIC_HOSPITAL_WORDS.has(token));
+}
+
+function getLocalFacilityPhotoUrl(facility) {
+  if (!facility || typeof facility !== "object") return null;
+  if (typeof facility.photoUrl === "string" && facility.photoUrl.trim()) {
+    return facility.photoUrl.trim();
+  }
+  if (typeof facility.image === "string" && facility.image.trim()) {
+    return facility.image.trim();
+  }
+  return resolveOsmPhotoUrl(facility.tags);
+}
+
+export async function fetchWikipediaHospitalPhoto(hospitalName) {
+  const cleanName = String(hospitalName || "").trim();
+  if (!cleanName || /^(unnamed\s+)?hospital$/i.test(cleanName)) return null;
+
+  const url = `https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrsearch=${encodeURIComponent(cleanName)}&gsrlimit=1&prop=pageimages&pithumbsize=200`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (response.status === 429) {
+      const err = new Error("Wikipedia rate limited");
+      err.rateLimited = true;
+      throw err;
+    }
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const pages = payload?.query?.pages ? Object.values(payload.query.pages) : [];
+    const thumbnailUrl = pages[0]?.thumbnail?.source;
+    return typeof thumbnailUrl === "string" && thumbnailUrl.trim() ? thumbnailUrl.trim() : null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function maneuverInstruction(type, modifier, road) {
   const direction = modifier ? ` ${modifier.replace(/-/g, " ")}` : "";
   const cleanRoad = road && road !== "Unnamed road" ? road : "local road";
@@ -335,8 +478,22 @@ export const mapService = {
   markerListener: null,
   leafletLoader: null,
   leafletMap: null,
+  leafletHospitalLayer: null,
   leafletRouteLayers: [],
+  overpassCache: new Map(),
+  overpassInFlight: new Map(),
+  lastOverpassPlaces: [],
+  wikipediaPhotoCache: new Map(),
+  wikipediaInFlight: new Map(),
+  wikipediaQueueChain: Promise.resolve(),
+  activeCardHospital: null,
+  resolveOsmPhotoUrl,
+  createHospitalPin,
+  createUserLocationIcon,
+  computeBearingDeg,
+  fetchWikipediaHospitalPhoto,
   vehicleMarker: null,
+  vehicleHeadingDeg: null,
   gpsAccuracyCircle: null,
   visualProgress: 0,
   forceOffline: false,
@@ -592,8 +749,11 @@ export const mapService = {
     this.animation = null;
     this.canvas = null;
     this.vehicleMarker = null;
+    this.vehicleHeadingDeg = null;
     this.gpsAccuracyCircle = null;
+    this.leafletHospitalLayer = null;
     this.leafletRouteLayers = [];
+    this.activeCardHospital = null;
     if (this.leafletMap) {
       this.leafletMap.off();
       this.leafletMap.remove();
@@ -601,16 +761,455 @@ export const mapService = {
     }
   },
 
+  buildHospitalCardMarkup(hospital) {
+    const latestLocal = !hospital?.isOsmOnly
+      ? storageService.getHospitals().find((item) => item.id === hospital?.id) || hospital
+      : hospital;
+    const item = { ...hospital, ...(latestLocal || {}), photoUrl: hospital?.photoUrl || getLocalFacilityPhotoUrl(latestLocal) || null };
+    const isOsmOnly = Boolean(item.isOsmOnly);
+    const tier = isOsmOnly ? "default" : resolveCapacityStatus(item.status, item.available);
+    const effectiveStatus = isOsmOnly
+      ? "OSM Verified"
+      : finite(item.available, 0) <= 0
+        ? "Full / Diverting"
+        : item.status || "Available";
+    const statusBadgeClass = isOsmOnly
+      ? "osm-verified"
+      : tier === "available"
+        ? "available"
+        : tier === "moderate"
+          ? "moderate"
+          : "full";
+
+    const codeLabel = derivePinCodeLabel(item.name, item.code);
+    const typeLine = [item.type, item.category].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
+    const photoUrl = typeof item.photoUrl === "string" ? item.photoUrl.trim() : "";
+
+    const fallbackBanner = `<div class="map-card-banner-fallback"><span class="map-card-cross-badge"><span class="pin-cross" aria-hidden="true"></span></span><span>CareRoute Facility</span></div>`;
+    const bannerContent = photoUrl
+      ? `<img src="${escapeHTML(photoUrl)}" alt="${escapeHTML(item.name)}" loading="lazy" onerror="this.onerror=null;const fb=document.createElement('div');fb.className='map-card-banner-fallback';fb.innerHTML='<span class=\\'map-card-cross-badge\\'><span class=\\'pin-cross\\' aria-hidden=\\'true\\'></span></span><span>CareRoute Facility</span>';this.replaceWith(fb);">`
+      : fallbackBanner;
+
+    const totalBeds = Math.max(0, finite(item.total, 0));
+    const availBeds = Math.max(0, finite(item.available, 0));
+    const fillPct = totalBeds > 0 ? clamp(Math.round((availBeds / totalBeds) * 100), 0, 100) : 0;
+
+    const capacityHtml = isOsmOnly
+      ? `<div class="map-card-capacity"><div class="map-card-capacity-row"><strong>OpenStreetMap Hospital</strong><span>Live bed feed unlinked</span></div></div>`
+      : `<div class="map-card-capacity">
+          <div class="map-card-capacity-row"><strong>${availBeds}/${totalBeds} beds</strong><span>${fillPct}% available</span></div>
+          <div class="occupancy"><div class="occupancy-fill ${statusBadgeClass}" style="width:${fillPct}%"></div></div>
+        </div>`;
+
+    const specialties = Array.isArray(item.specialties) ? item.specialties : [];
+    const tagsHtml = specialties.length
+      ? `<div class="map-card-tags">${specialties.slice(0, 6).map((spec) => {
+          const unavail = item.specialtyAvailability?.[spec] === false;
+          return `<span class="map-card-tag ${unavail ? "is-unavailable" : ""}">${escapeHTML(spec)}</span>`;
+        }).join("")}</div>`
+      : "";
+
+    const isActiveDest = this.currentNavigation?.destination?.id === item.id;
+    const originPoint = this.liveGpsPosition || this.currentNavigation?.start || this.options?.start || STARTING_POINTS[0];
+    const activePrimary = isActiveDest && this.currentNavigation?.primary ? this.currentNavigation.primary : this.route(originPoint, item).primary;
+    const distText = `${finite(activePrimary?.distanceKm, 0).toFixed(1)} km`;
+    const etaText = `${Math.max(1, Math.round(finite(activePrimary?.eta, 1)))} min ETA`;
+
+    return `
+      <div class="map-card-banner">
+        ${bannerContent}
+        <button type="button" class="map-card-close" data-close-hospital-card aria-label="Close hospital preview">&times;</button>
+      </div>
+      <div class="map-card-body">
+        <div class="map-card-meta">
+          <span class="map-card-code">${escapeHTML(codeLabel)}</span>
+          <span class="status-badge ${statusBadgeClass}">${escapeHTML(effectiveStatus)}</span>
+        </div>
+        <h3 class="map-card-title">${escapeHTML(item.name || "Hospital")}</h3>
+        ${typeLine ? `<div class="map-card-type">${escapeHTML(typeLine)}</div>` : ""}
+        <p class="map-card-address">${escapeHTML(item.address || "Valenzuela City")}</p>
+        ${capacityHtml}
+        ${tagsHtml}
+        <div class="map-card-footer">
+          <div class="map-card-route-stats">
+            <strong>${escapeHTML(distText)} · ${escapeHTML(etaText)}</strong>
+            <small>${isActiveDest ? "Active route destination" : "Estimated from starting point"}</small>
+          </div>
+          <button type="button" class="${isActiveDest ? "secondary-button" : "primary-button"} map-card-route-btn" data-route-hospital-card>
+            ${isActiveDest ? "Center Route" : "Route Here"}
+          </button>
+        </div>
+      </div>`;
+  },
+
+  openHospitalCard(hospital) {
+    if (!hospital || !this.container) return;
+    const cardEl = this.container.querySelector(".map-hospital-card");
+    if (!cardEl) return;
+
+    this.activeCardHospital = hospital;
+    cardEl.hidden = false;
+    cardEl.innerHTML = this.buildHospitalCardMarkup(hospital);
+
+    cardEl.querySelector("[data-close-hospital-card]")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.closeHospitalCard();
+    });
+    cardEl.querySelector("[data-route-hospital-card]")?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (this.currentNavigation?.destination?.id === hospital.id) {
+        this.recenter();
+      } else {
+        this.container.dispatchEvent(new CustomEvent("hospital:select", { detail: hospital }));
+      }
+    });
+
+    if (!cardEl.classList.contains("is-open")) {
+      requestAnimationFrame(() => {
+        if (this.activeCardHospital?.id === hospital.id) {
+          cardEl.classList.add("is-open");
+        }
+      });
+    }
+  },
+
+  closeHospitalCard() {
+    this.activeCardHospital = null;
+    const cardEl = this.container?.querySelector?.(".map-hospital-card");
+    if (!cardEl) return;
+    cardEl.classList.remove("is-open");
+  },
+
+  async fetchNearbyHospitals(centerLat, centerLng, radiusMeters = OVERPASS_RADIUS_METERS) {
+    const lat = finite(centerLat, 14.7011);
+    const lng = finite(centerLng, 120.983);
+    const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)},${radiusMeters}`;
+
+    const cached = this.overpassCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < OVERPASS_CACHE_TTL_MS) {
+      return cached.places;
+    }
+    if (this.overpassInFlight.has(cacheKey)) {
+      return this.overpassInFlight.get(cacheKey);
+    }
+
+    const overpassQuery = `[out:json][timeout:25];
+(
+  node["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
+  way["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
+  relation["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
+);
+out center tags;`;
+
+    const requestPromise = (async () => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      try {
+        const response = await fetch(OVERPASS_API_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+            Accept: "application/json"
+          },
+          body: `data=${encodeURIComponent(overpassQuery)}`,
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error(`Overpass HTTP ${response.status}`);
+        const payload = await response.json();
+        const elements = Array.isArray(payload?.elements) ? payload.elements : [];
+
+        const placesByKey = new Map();
+        for (const place of elements) {
+          const placeLat = place.lat ?? place.center?.lat;
+          const placeLon = place.lon ?? place.center?.lon;
+          if (!Number.isFinite(Number(placeLat)) || !Number.isFinite(Number(placeLon))) continue;
+
+          const numericLat = Number(placeLat);
+          const numericLon = Number(placeLon);
+          const tags = place.tags || {};
+          const clinicName = String(tags.name || tags["name:en"] || tags.official_name || "Hospital").trim();
+          const photoUrl = resolveOsmPhotoUrl(tags);
+          const dedupeKey = `${normalizeHospitalName(clinicName)}|${numericLat.toFixed(3)},${numericLon.toFixed(3)}`;
+
+          const existing = placesByKey.get(dedupeKey);
+          if (existing) {
+            if (!existing.photoUrl && photoUrl) existing.photoUrl = photoUrl;
+            continue;
+          }
+
+          const addressParts = [
+            tags["addr:housenumber"],
+            tags["addr:street"],
+            tags["addr:suburb"] || tags["addr:quarter"] || tags["addr:neighbourhood"],
+            tags["addr:city"] || tags["addr:municipality"]
+          ].filter(Boolean);
+
+          placesByKey.set(dedupeKey, {
+            osmId: `osm-${place.type || "node"}-${place.id}`,
+            name: clinicName,
+            lat: numericLat,
+            lng: numericLon,
+            tags,
+            photoUrl,
+            address: tags["addr:full"] || addressParts.join(", ") || "OpenStreetMap Hospital"
+          });
+        }
+
+        const places = [...placesByKey.values()];
+        this.overpassCache.set(cacheKey, { timestamp: Date.now(), places });
+        return places;
+      } finally {
+        clearTimeout(timeout);
+        this.overpassInFlight.delete(cacheKey);
+      }
+    })();
+
+    this.overpassInFlight.set(cacheKey, requestPromise);
+    return requestPromise;
+  },
+
+  renderLeafletHospitalMarkers(activeMap, container, overpassPlaces = []) {
+    const L = window.L;
+    if (!L || this.leafletMap !== activeMap || !this.leafletHospitalLayer) return;
+
+    this.leafletHospitalLayer.clearLayers();
+    const localHospitals = storageService.getHospitals();
+    const matchedLocalIds = new Set();
+
+    const attachMarker = ({ lat, lng, initialPhotoUrl, clinicName, pinStatus, pinCode, selectPayload, isSelected, allowWikiLookup, sourceRecord }) => {
+      const marker = L.marker([finite(lat, 14.7011), finite(lng, 120.983)], {
+        icon: createHospitalPin(initialPhotoUrl, clinicName, pinStatus, pinCode),
+        title: clinicName,
+        alt: clinicName
+      });
+
+      if (isSelected) {
+        marker.on("add", () => marker.getElement()?.classList.add("is-selected"));
+      }
+      marker.on("click", (event) => {
+        L.DomEvent?.stopPropagation?.(event);
+        this.container?.querySelectorAll?.(".custom-hospital-pin.is-selected")?.forEach((el) => el.classList.remove("is-selected"));
+        marker.getElement()?.classList.add("is-selected");
+        this.openHospitalCard(selectPayload);
+        container.dispatchEvent(new CustomEvent("hospital:select", { detail: selectPayload }));
+      });
+      marker.addTo(this.leafletHospitalLayer);
+
+      if (!initialPhotoUrl && allowWikiLookup) {
+        this.lookupWikipediaPhotoCached(clinicName).then((thumbnailUrl) => {
+          if (!thumbnailUrl) return;
+          if (sourceRecord) sourceRecord.wikipediaPhotoUrl = thumbnailUrl;
+          selectPayload.photoUrl = thumbnailUrl;
+          if (this.leafletMap !== activeMap || !this.leafletHospitalLayer?.hasLayer(marker)) return;
+          const currentlySelected = this.currentNavigation?.destination?.id === selectPayload.id || this.activeCardHospital?.id === selectPayload.id;
+          marker.setIcon(createHospitalPin(thumbnailUrl, clinicName, pinStatus, pinCode));
+          if (currentlySelected) {
+            marker.getElement()?.classList.add("is-selected");
+          }
+          if (this.activeCardHospital?.id === selectPayload.id) {
+            this.openHospitalCard({ ...this.activeCardHospital, photoUrl: thumbnailUrl });
+          }
+        });
+      }
+    };
+
+    for (const osmPlace of overpassPlaces) {
+      const osmNorm = normalizeHospitalName(osmPlace.name);
+      const osmTokens = significantHospitalTokens(osmPlace.name);
+      const matchedLocal = localHospitals.find((local) => {
+        if (matchedLocalIds.has(local.id)) return false;
+        const localNorm = normalizeHospitalName(local.name);
+        if (osmNorm && localNorm && osmNorm === localNorm) return true;
+        const dist = distanceKm(local, osmPlace);
+        if (dist < 0.09) return true;
+        if (dist < 0.35 && osmNorm && localNorm) {
+          if (osmNorm.includes(localNorm) || localNorm.includes(osmNorm)) return true;
+          const localTokens = significantHospitalTokens(local.name);
+          const shared = osmTokens.filter((token) => localTokens.includes(token));
+          if (shared.length >= 2 || (osmTokens.length === 1 && localTokens.includes(osmTokens[0]) && dist < 0.18)) {
+            return true;
+          }
+        }
+        return false;
+      });
+
+      if (matchedLocal) {
+        matchedLocalIds.add(matchedLocal.id);
+        const displayName = matchedLocal.name || osmPlace.name;
+        const localPhotoUrl = getLocalFacilityPhotoUrl(matchedLocal);
+        const cachedWikiUrl = this.getCachedWikipediaPhoto(displayName);
+        const photoUrl = localPhotoUrl || osmPlace.photoUrl || osmPlace.wikipediaPhotoUrl || cachedWikiUrl || null;
+        const pinStatus = resolveCapacityStatus(matchedLocal.status, matchedLocal.available);
+        const isSelected = this.currentNavigation?.destination?.id === matchedLocal.id;
+        attachMarker({
+          lat: osmPlace.lat,
+          lng: osmPlace.lng,
+          initialPhotoUrl: photoUrl,
+          clinicName: displayName,
+          pinStatus,
+          pinCode: matchedLocal.code,
+          selectPayload: { ...matchedLocal, lat: osmPlace.lat, lng: osmPlace.lng, photoUrl },
+          isSelected,
+          allowWikiLookup: !localPhotoUrl && !osmPlace.photoUrl,
+          sourceRecord: osmPlace
+        });
+      } else {
+        const cachedWikiUrl = this.getCachedWikipediaPhoto(osmPlace.name);
+        const photoUrl = osmPlace.photoUrl || osmPlace.wikipediaPhotoUrl || cachedWikiUrl || null;
+        const isSelected = this.currentNavigation?.destination?.id === osmPlace.osmId;
+        const osmHospitalPayload = {
+          id: osmPlace.osmId,
+          code: derivePinCodeLabel(osmPlace.name, "OSM"),
+          name: osmPlace.name,
+          category: "Hospital",
+          type: "OpenStreetMap Hospital",
+          address: osmPlace.address,
+          lat: osmPlace.lat,
+          lng: osmPlace.lng,
+          status: "OSM Verified",
+          available: 1,
+          total: 1,
+          specialties: ["Emergency"],
+          specialtyAvailability: { Emergency: true },
+          photoUrl,
+          isOsmOnly: true
+        };
+        attachMarker({
+          lat: osmPlace.lat,
+          lng: osmPlace.lng,
+          initialPhotoUrl: photoUrl,
+          clinicName: osmPlace.name,
+          pinStatus: "default",
+          pinCode: osmHospitalPayload.code,
+          selectPayload: osmHospitalPayload,
+          isSelected,
+          allowWikiLookup: !osmPlace.photoUrl,
+          sourceRecord: osmPlace
+        });
+      }
+    }
+
+    const mapCenter = activeMap.getCenter();
+    localHospitals.forEach((hospital) => {
+      if (matchedLocalIds.has(hospital.id)) return;
+      const isSelected = this.currentNavigation?.destination?.id === hospital.id;
+      if (overpassPlaces.length > 0 && !isSelected && distanceKm(hospital, mapCenter) > 6) return;
+
+      const localPhotoUrl = getLocalFacilityPhotoUrl(hospital);
+      const cachedWikiUrl = this.getCachedWikipediaPhoto(hospital.name);
+      const photoUrl = localPhotoUrl || cachedWikiUrl || null;
+      const pinStatus = resolveCapacityStatus(hospital.status, hospital.available);
+      attachMarker({
+        lat: hospital.lat,
+        lng: hospital.lng,
+        initialPhotoUrl: photoUrl,
+        clinicName: hospital.name,
+        pinStatus,
+        pinCode: hospital.code,
+        selectPayload: { ...hospital, photoUrl },
+        isSelected,
+        allowWikiLookup: !localPhotoUrl,
+        sourceRecord: null
+      });
+    });
+  },
+
+  getCachedWikipediaPhoto(hospitalName) {
+    const key = normalizeHospitalName(hospitalName);
+    return key && this.wikipediaPhotoCache.has(key) ? this.wikipediaPhotoCache.get(key) : null;
+  },
+
+  lookupWikipediaPhotoCached(hospitalName) {
+    const key = normalizeHospitalName(hospitalName);
+    if (!key || key === "hospital" || key === "unnamed hospital") return Promise.resolve(null);
+    if (this.wikipediaPhotoCache.has(key)) {
+      return Promise.resolve(this.wikipediaPhotoCache.get(key));
+    }
+    if (this.wikipediaInFlight.has(key)) {
+      return this.wikipediaInFlight.get(key);
+    }
+
+    const task = new Promise((resolve) => {
+      this.wikipediaQueueChain = this.wikipediaQueueChain
+        .catch(() => {})
+        .then(async () => {
+          if (this.wikipediaPhotoCache.has(key)) {
+            resolve(this.wikipediaPhotoCache.get(key));
+            return;
+          }
+          try {
+            const thumb = await fetchWikipediaHospitalPhoto(hospitalName);
+            this.wikipediaPhotoCache.set(key, thumb);
+            resolve(thumb);
+          } catch (err) {
+            if (err?.rateLimited) {
+              await new Promise((r) => setTimeout(r, 600));
+              try {
+                const retryThumb = await fetchWikipediaHospitalPhoto(hospitalName);
+                this.wikipediaPhotoCache.set(key, retryThumb);
+                resolve(retryThumb);
+              } catch {
+                resolve(null);
+              }
+            } else {
+              this.wikipediaPhotoCache.set(key, null);
+              resolve(null);
+            }
+          } finally {
+            this.wikipediaInFlight.delete(key);
+          }
+          await new Promise((r) => setTimeout(r, 140));
+        });
+    });
+
+    this.wikipediaInFlight.set(key, task);
+    return task;
+  },
+
+  updateTopBarChips(container = this.container) {
+    if (!container) return;
+    const topBar = container.querySelector(".map-top-bar");
+    if (!topBar) return;
+    const mode = this.currentNavigation?.trafficMode;
+    const trafficBadge = mode === "live" ? "Live Traffic" : mode === "estimated" ? "Traffic Estimate" : "Offline";
+    const rerouteBanner = this.currentNavigation?.rerouted
+      ? `<span class="reroute-pill">${escapeHTML(this.currentNavigation.rerouteReason)}</span>`
+      : "";
+    topBar.innerHTML = `<span class="map-chip traffic-status">${trafficBadge}</span>${rerouteBanner}`;
+  },
+
   async render(container, options = {}) {
     if (!container) return;
     const token = ++this.renderToken;
+    const canReuseLeaflet =
+      this.effectiveMode() === "free" &&
+      this.container === container &&
+      this.leafletMap &&
+      Boolean(container.querySelector(".leaflet-map"));
+
     this.container = container;
     this.options = options;
-    this.cleanupActiveMap();
 
     if (options.trackGps) {
       this.startGpsTracking(options.gpsOptions);
     }
+
+    if (canReuseLeaflet) {
+      this.updateTopBarChips(container);
+      this.drawLeafletRoute();
+      this.renderLeafletHospitalMarkers(this.leafletMap, container, this.lastOverpassPlaces || []);
+      if (options.showCard && options.destination) {
+        this.openHospitalCard(options.destination);
+      } else if (this.activeCardHospital) {
+        const refreshed = options.destination?.id === this.activeCardHospital.id
+          ? options.destination
+          : storageService.getHospitals().find((h) => h.id === this.activeCardHospital.id) || this.activeCardHospital;
+        this.openHospitalCard(refreshed);
+      }
+      return;
+    }
+
+    this.cleanupActiveMap();
 
     if (this.effectiveMode() === "free") {
       const loaded = await this.loadLeaflet();
@@ -753,7 +1352,14 @@ export const mapService = {
         <span class="map-chip traffic-status">${trafficBadge}</span>
         ${rerouteBanner}
       </div>
-      <button type="button" class="map-recenter" aria-label="Re-center map">Re-center</button>`;
+      <button type="button" class="map-recenter" aria-label="Re-center map">Re-center</button>
+      <div class="map-hospital-card" role="region" aria-label="Hospital details" hidden></div>`;
+
+    const cardElement = container.querySelector(".map-hospital-card");
+    if (cardElement) {
+      L.DomEvent?.disableClickPropagation?.(cardElement);
+      L.DomEvent?.disableScrollPropagation?.(cardElement);
+    }
 
     const mapElement = container.querySelector(".leaflet-map");
     const initial = this.liveGpsPosition || options.start || this.currentNavigation?.start || { lat: 14.7011, lng: 120.983 };
@@ -763,8 +1369,16 @@ export const mapService = {
 
     const activeMap = this.leafletMap;
     this.vehicleMarker = null;
+    this.vehicleHeadingDeg = null;
     this.gpsAccuracyCircle = null;
     this.visualProgress = finite(this.visualProgress ?? this.currentNavigation?.progress, 0);
+
+    const syncZoomLabels = () => {
+      if (this.leafletMap !== activeMap) return;
+      container.classList.toggle("map-zoom-labels", activeMap.getZoom() >= 14);
+    };
+    activeMap.on("zoomend", syncZoomLabels);
+    activeMap.on("click", () => this.closeHospitalCard());
 
     let tileErrors = 0;
     const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -784,30 +1398,48 @@ export const mapService = {
       tilePane.style.filter = "grayscale(0.88) contrast(0.92) brightness(1.06)";
     }
 
-    const hospitals = storageService.getHospitals();
-    hospitals.forEach((hospital) => {
-      const color = statusColor(hospital.status);
-      const isSelected = this.currentNavigation?.destination?.id === hospital.id;
-      const marker = L.marker([finite(hospital.lat, 14.7011), finite(hospital.lng, 120.983)], {
-        icon: L.divIcon({
-          className: `hospital-marker ${isSelected ? "is-selected" : ""}`,
-          html: `<span class="hospital-marker-pin" style="--marker-color:${color}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v7h7v4h-7v7h-4v-7H3v-4h7z"/></svg></span><span class="hospital-marker-tag">${escapeHTML(hospital.code || hospital.name.split(" ")[0])}</span>`,
-          iconSize: [72, 42],
-          iconAnchor: [36, 36],
-          popupAnchor: [0, -34]
-        }),
-        title: hospital.name,
-        alt: `${hospital.name}, ${hospital.status}`
-      }).bindPopup(
-        `<strong>${escapeHTML(hospital.name)}</strong><br>${escapeHTML(hospital.status)} · ${finite(hospital.available, 0)}/${finite(hospital.total, 0)} beds`
-      );
-
-      marker.on("click", () => container.dispatchEvent(new CustomEvent("hospital:select", { detail: hospital })));
-      marker.addTo(activeMap);
-    });
-
+    this.leafletHospitalLayer = L.layerGroup().addTo(activeMap);
     this.leafletRouteLayers = [];
     this.drawLeafletRoute();
+    syncZoomLabels();
+
+    const initialCenter = activeMap.getCenter();
+    let lastQueriedCenter = { lat: initialCenter.lat, lng: initialCenter.lng };
+    this.lastOverpassPlaces = [];
+    this.renderLeafletHospitalMarkers(activeMap, container, []);
+
+    if (options.showCard && options.destination) {
+      this.openHospitalCard(options.destination);
+    }
+
+    const refreshOverpassHospitals = async (center) => {
+      lastQueriedCenter = { lat: center.lat, lng: center.lng };
+      try {
+        const overpassPlaces = await this.fetchNearbyHospitals(center.lat, center.lng, OVERPASS_RADIUS_METERS);
+        if (this.leafletMap !== activeMap) return;
+        this.lastOverpassPlaces = overpassPlaces;
+        this.renderLeafletHospitalMarkers(activeMap, container, overpassPlaces);
+      } catch {
+        if (this.leafletMap !== activeMap) return;
+        this.lastOverpassPlaces = [];
+        this.renderLeafletHospitalMarkers(activeMap, container, []);
+      }
+    };
+
+    refreshOverpassHospitals(initialCenter);
+
+    let moveTimer = null;
+    activeMap.on("moveend", () => {
+      if (this.leafletMap !== activeMap) return;
+      if (moveTimer) clearTimeout(moveTimer);
+      moveTimer = setTimeout(() => {
+        if (this.leafletMap !== activeMap) return;
+        const nextCenter = activeMap.getCenter();
+        if (!lastQueriedCenter || distanceKm(lastQueriedCenter, nextCenter) >= 1.8) {
+          refreshOverpassHospitals(nextCenter);
+        }
+      }, 550);
+    });
   },
 
   drawLeafletRoute() {
@@ -827,18 +1459,45 @@ export const mapService = {
     };
 
     if (result?.alternative?.points?.length > 1) {
-      addLine(result.alternative.points, { color: "#64748B", weight: 4, opacity: 0.55, dashArray: "7 7" });
+      addLine(result.alternative.points, {
+        color: "#64748B",
+        weight: 4,
+        opacity: 0.55,
+        dashArray: "7 7",
+        lineCap: "round",
+        lineJoin: "round"
+      });
     }
 
     const route = result?.primary;
     if (route?.points?.length > 1) {
-      addLine(route.points, { color: "#0284C7", weight: 6, opacity: 0.88 });
+      addLine(route.points, {
+        color: "#0369A1",
+        weight: 9,
+        opacity: 0.9,
+        lineCap: "round",
+        lineJoin: "round"
+      });
+      addLine(route.points, {
+        color: "#0EA5E9",
+        weight: 5,
+        opacity: 1,
+        lineCap: "round",
+        lineJoin: "round"
+      });
 
-      if (this.trafficEnabled) {
+      if (this.trafficEnabled && Array.isArray(route.steps)) {
         route.steps.forEach((step) => {
           if (!Array.isArray(step.points) || step.points.length < 2) return;
-          const color = step.congestion === "Heavy" ? "#EF4444" : step.congestion === "Moderate" ? "#F59E0B" : "#10B981";
-          addLine(step.points, { color, weight: 4, opacity: 0.95 });
+          if (step.congestion !== "Heavy" && step.congestion !== "Moderate") return;
+          const color = step.congestion === "Heavy" ? "#EF4444" : "#F59E0B";
+          addLine(step.points, {
+            color,
+            weight: 5,
+            opacity: 0.96,
+            lineCap: "round",
+            lineJoin: "round"
+          });
         });
       }
 
@@ -846,16 +1505,17 @@ export const mapService = {
       if (bounds.isValid()) map.fitBounds(bounds.pad(0.14), { maxZoom: 15 });
     }
 
-    const start = this.liveGpsPosition || route?.points?.[0] || result?.start || this.options?.start;
-    if (start) {
+    const currentProgress = finite(this.visualProgress ?? result?.progress, 0);
+    const start = route?.points?.[0] || result?.start || this.options?.start;
+    if (start && !this.liveGpsPosition && currentProgress > 0.01) {
       const origin = L.circleMarker([finite(start.lat, 14.7011), finite(start.lng, 120.983)], {
-        radius: 7,
+        radius: 6,
         color: "#FFFFFF",
         weight: 2,
         fillColor: "#0F172A",
         fillOpacity: 1
       })
-        .bindTooltip(this.liveGpsPosition ? "Live GPS" : "Start", { direction: "top" })
+        .bindTooltip("Start", { direction: "top" })
         .addTo(map);
       this.leafletRouteLayers.push(origin);
     }
@@ -863,7 +1523,7 @@ export const mapService = {
     this.updateLeafletVehicle();
   },
 
-  renderOffline(container) {
+  renderOffline(container, options = {}) {
     this.cleanupActiveMap();
     const mode = this.currentNavigation?.trafficMode;
     const trafficBadge = mode === "live" ? "Live Traffic" : mode === "estimated" ? "Traffic Estimate" : "Offline";
@@ -876,13 +1536,17 @@ export const mapService = {
         <span class="map-chip traffic-status">${trafficBadge}</span>
         ${rerouteBanner}
       </div>
-      <button type="button" class="map-recenter" aria-label="Re-center map">Re-center</button>`;
+      <button type="button" class="map-recenter" aria-label="Re-center map">Re-center</button>
+      <div class="map-hospital-card" role="region" aria-label="Hospital details" hidden></div>`;
 
     const canvas = container.querySelector("canvas");
     this.canvas = canvas;
     container.querySelector(".map-recenter").addEventListener("click", () => this.recenter());
     this.visualProgress = finite(this.visualProgress ?? this.currentNavigation?.progress, 0);
     this.drawCanvas();
+    if (options.showCard && options.destination) {
+      this.openHospitalCard(options.destination);
+    }
 
     if (this.markerListener) canvas.removeEventListener("click", this.markerListener);
     this.markerListener = (event) => {
@@ -893,7 +1557,12 @@ export const mapService = {
         const point = this.project(item);
         return Math.hypot(point.x - x, point.y - y) < 24;
       });
-      if (hospital) container.dispatchEvent(new CustomEvent("hospital:select", { detail: hospital }));
+      if (hospital) {
+        this.openHospitalCard(hospital);
+        container.dispatchEvent(new CustomEvent("hospital:select", { detail: hospital }));
+      } else {
+        this.closeHospitalCard();
+      }
     };
     canvas.addEventListener("click", this.markerListener);
   },
@@ -1008,10 +1677,28 @@ export const mapService = {
   },
 
   positionAt(points, progress) {
-    if (!Array.isArray(points) || points.length < 2) return points?.[0] || STARTING_POINTS[0];
+    if (!Array.isArray(points) || points.length < 2) {
+      const fallback = points?.[0] || STARTING_POINTS[0];
+      return { lat: fallback.lat, lng: fallback.lng, bearingDeg: 0 };
+    }
     const lengths = points.slice(1).map((point, index) => distanceKm(points[index], point));
     const total = lengths.reduce((sum, length) => sum + length, 0);
-    if (!total) return points[0];
+    if (!total) return { lat: points[0].lat, lng: points[0].lng, bearingDeg: 0 };
+
+    const segmentBearing = (idx) => {
+      const origin = points[idx];
+      for (let j = idx + 1; j < points.length; j += 1) {
+        if (distanceKm(origin, points[j]) > 0.0005) {
+          return computeBearingDeg(origin, points[j]);
+        }
+      }
+      for (let j = idx - 1; j >= 0; j -= 1) {
+        if (distanceKm(points[j], origin) > 0.0005) {
+          return computeBearingDeg(points[j], origin);
+        }
+      }
+      return 0;
+    };
 
     let remaining = clamp(progress, 0, 1) * total;
     for (let index = 0; index < lengths.length; index += 1) {
@@ -1019,11 +1706,16 @@ export const mapService = {
         const fraction = lengths[index] ? remaining / lengths[index] : 0;
         const a = points[index];
         const b = points[index + 1];
-        return { lat: a.lat + (b.lat - a.lat) * fraction, lng: a.lng + (b.lng - a.lng) * fraction };
+        return {
+          lat: a.lat + (b.lat - a.lat) * fraction,
+          lng: a.lng + (b.lng - a.lng) * fraction,
+          bearingDeg: segmentBearing(index)
+        };
       }
       remaining -= lengths[index];
     }
-    return points[points.length - 1];
+    const last = points[points.length - 1];
+    return { lat: last.lat, lng: last.lng, bearingDeg: segmentBearing(points.length - 2) };
   },
 
   updateProgress(progress) {
@@ -1051,24 +1743,48 @@ export const mapService = {
   updateLeafletVehicle() {
     if (!this.leafletMap || !window.L) return;
     const points = this.currentNavigation?.primary?.points;
+    const fallbackStart = this.currentNavigation?.start || this.options?.start || null;
+    const destination = this.currentNavigation?.destination || this.options?.destination || null;
+    const routePose = points?.length
+      ? this.positionAt(points, this.visualProgress ?? this.currentNavigation?.progress ?? 0)
+      : null;
+
     const point = this.liveGpsPosition
       ? { lat: this.liveGpsPosition.lat, lng: this.liveGpsPosition.lng }
-      : points?.length
-        ? this.positionAt(points, this.visualProgress ?? this.currentNavigation.progress)
-        : null;
+      : routePose || fallbackStart;
     if (!point) return;
 
+    const hasGpsHeading = Number.isFinite(Number(this.liveGpsPosition?.heading)) && this.liveGpsPosition?.heading !== null;
+    const rawBearing = hasGpsHeading
+      ? Number(this.liveGpsPosition.heading)
+      : routePose && Number.isFinite(routePose.bearingDeg)
+        ? routePose.bearingDeg
+        : destination
+          ? computeBearingDeg(point, destination)
+          : 0;
+
+    if (this.vehicleHeadingDeg === null || !Number.isFinite(this.vehicleHeadingDeg)) {
+      this.vehicleHeadingDeg = rawBearing;
+    } else {
+      const delta = ((((rawBearing - this.vehicleHeadingDeg) % 360) + 540) % 360) - 180;
+      this.vehicleHeadingDeg += delta;
+    }
+
+    const label = this.liveGpsPosition ? "Live GPS Location" : "Current Location";
     if (!this.vehicleMarker) {
-      this.vehicleMarker = window.L.circleMarker([point.lat, point.lng], {
-        radius: 8,
-        color: "#FFFFFF",
-        weight: 2,
-        fillColor: "#0284C7",
-        fillOpacity: 1
-      }).bindTooltip("Vehicle");
+      this.vehicleMarker = window.L.marker([finite(point.lat, 14.7011), finite(point.lng, 120.983)], {
+        icon: createUserLocationIcon(this.vehicleHeadingDeg),
+        title: label,
+        alt: label,
+        zIndexOffset: 900
+      });
       this.vehicleMarker.addTo(this.leafletMap);
     } else {
-      this.vehicleMarker.setLatLng([point.lat, point.lng]);
+      this.vehicleMarker.setLatLng([finite(point.lat, 14.7011), finite(point.lng, 120.983)]);
+      const arrowEl = this.vehicleMarker.getElement?.()?.querySelector?.(".user-location-arrow");
+      if (arrowEl) {
+        arrowEl.style.transform = `rotate(${this.vehicleHeadingDeg.toFixed(1)}deg)`;
+      }
     }
 
     if (this.liveGpsPosition) {

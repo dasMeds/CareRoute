@@ -95,7 +95,10 @@ export function initRescue(app) {
   }
 
   function renderPanel() {
-    const facilities = storageService.getHospitals();
+    const baseFacilities = storageService.getHospitals();
+    const facilities = baseFacilities.some((h) => h.id === destination.id)
+      ? baseFacilities
+      : [destination, ...baseFacilities];
     const acceptingRoutes = facilities
       .filter((hospital) => hospital.available > 0 && hospital.status !== "Full / Diverting")
       .map((hospital) => ({ hospital, route: mapService.route(start, hospital).primary }))
@@ -138,7 +141,7 @@ export function initRescue(app) {
       destination = selected;
       stepIndex = 0;
       routeResult = null;
-      renderRoute();
+      renderRoute({ showCard: true });
     });
     document.querySelector("#chooseRecommendation")?.addEventListener("click", () => {
       const pick = recommended?.hospital || closestOpenHospital(destination.id);
@@ -146,7 +149,7 @@ export function initRescue(app) {
         destination = pick;
         routeResult = null;
         securityService.audit("DIVERSION_ACCEPTED", "rescue", `Selected ${pick.name}`);
-        renderRoute();
+        renderRoute({ showCard: true });
       }
     });
     document.querySelector("#navigationToggle")?.addEventListener("click", toggleNavigation);
@@ -183,7 +186,7 @@ export function initRescue(app) {
       </div>`;
   }
 
-  async function renderRoute() {
+  async function renderRoute(options = {}) {
     const request = ++routeRequest;
     const wasRunning = navigationState === "running";
     pauseNavigation();
@@ -205,7 +208,7 @@ export function initRescue(app) {
       routeResult.primary.steps = [{ maneuver: "depart", instruction: "Proceed to the destination", road: "Local roads", distanceKm: routeResult.primary.distanceKm }];
     }
     stepIndex = Math.min(stepIndex, routeResult.primary.steps.length - 1);
-    await mapService.render(map, { start, destination });
+    await mapService.render(map, { start, destination, showCard: Boolean(options.showCard) });
     if (request !== routeRequest) return;
     const trafficStatus = document.querySelector("#trafficStatus");
     if (trafficStatus) {
@@ -318,11 +321,12 @@ export function initRescue(app) {
       setTransportStatus("En Route", true);
     }));
   map.addEventListener("hospital:select", (event) => {
-    const hospital = storageService.getHospitals().find((item) => item.id === event.detail.id);
+    const localMatch = storageService.getHospitals().find((item) => item.id === event.detail.id);
+    const hospital = localMatch ? { ...localMatch, photoUrl: event.detail.photoUrl || localMatch.photoUrl } : event.detail;
     if (!hospital) return;
     destination = hospital;
     stepIndex = 0;
-    renderRoute();
+    renderRoute({ showCard: true });
   });
   window.addEventListener("careroute:data", (event) => {
     if (app.currentRole !== "rescue" || !map.isConnected) return;

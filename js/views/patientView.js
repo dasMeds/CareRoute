@@ -125,11 +125,11 @@ export function initPatient(app) {
     document.querySelector("#patientCount").textContent = `${results.length} results`;
   }
 
-  async function updateRoute() {
+  async function updateRoute(options = {}) {
     const request = ++routeRequest;
     const route = await mapService.calculateRoute(start, selected);
     if (request !== routeRequest || !map.isConnected) return;
-    await mapService.render(map, { start, destination: selected });
+    await mapService.render(map, { start, destination: selected, showCard: Boolean(options.showCard) });
     if (request !== routeRequest) return;
     const diversion = selected.available <= 0 || selected.status === "Full / Diverting";
     const closest = storageService.getHospitals().filter((hospital) => hospital.available > 0 && hospital.id !== selected.id)
@@ -190,12 +190,13 @@ export function initPatient(app) {
     if (!card) return;
     selected = storageService.getHospitals().find((hospital) => hospital.id === card.dataset.hospitalId);
     renderList();
-    updateRoute();
+    updateRoute({ showCard: true });
   });
   map.addEventListener("hospital:select", (event) => {
-    selected = storageService.getHospitals().find((hospital) => hospital.id === event.detail.id) || event.detail;
+    const localMatch = storageService.getHospitals().find((hospital) => hospital.id === event.detail.id);
+    selected = localMatch ? { ...localMatch, photoUrl: event.detail.photoUrl || localMatch.photoUrl } : event.detail;
     renderList();
-    updateRoute();
+    updateRoute({ showCard: true });
   });
   window.addEventListener("careroute:data", (event) => {
     if (app.currentRole !== "patient" || !map.isConnected || event.detail.key !== storageService.keys.hospitals) return;
