@@ -1,0 +1,22 @@
+{
+  "name": "careroute",
+  "version": "1.0.0",
+  "description": "**Design and Development of CareRoute: A Web and Mobile-Based Hospital Capacity Tracker and Patient Navigation System for Valenzuela City**",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dasMeds/CareRoute.git"
+  },
+  "keywords": [],
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/dasMeds/CareRoute/issues"
+  },
+  "homepage": "https://github.com/dasMeds/CareRoute#readme",
+  "dependencies": {
+    "maplibre-gl": "^6.20.0"
+  }
+}

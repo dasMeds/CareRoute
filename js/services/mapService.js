@@ -1,18 +1,45 @@
 // js/services/mapService.js
 
+import * as maplibreModule from "maplibre-gl";
 import { storageService } from "./storageService.js";
 import { resolveCapacityStatus } from "../data/hospitals.js";
 import { USER_LOCATION_ICON_URL } from "../../assets/icons.js";
 
 const DEFAULT_TRAFFIC_API_KEY = "Td7NkxMVT7JOeJkDvMwLKPgnle0wtHrU";
+const VALENZUELA_CENTER_LNGLAT = [120.9830, 14.7011];
 const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
 const OVERPASS_RADIUS_METERS = 5000;
 const OVERPASS_CACHE_TTL_MS = 5 * 60 * 1000;
-const OSM_STREET_TILES_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-const STREET_POSITRON_FILTER = "grayscale(0.82) contrast(0.94) brightness(1.05)";
-const ESRI_WORLD_IMAGERY_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-const ESRI_WORLD_TRANSPORTATION_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}";
-const ESRI_WORLD_PLACES_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+
+const OPENFREEMAP_STREET_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const ESRI_WORLD_IMAGERY_TILES = [
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+];
+
+const SOURCE_IDS = Object.freeze({
+  satellite: "careroute-satellite-source",
+  altRoute: "careroute-alt-route",
+  primaryRoute: "careroute-primary-route",
+  trafficRoute: "careroute-traffic-route",
+  gpsAccuracy: "careroute-gps-accuracy"
+});
+
+const LAYER_IDS = Object.freeze({
+  satellite: "careroute-satellite-layer",
+  gpsAccuracyFill: "careroute-gps-accuracy-fill",
+  gpsAccuracyLine: "careroute-gps-accuracy-line",
+  altRoute: "careroute-alt-route-line",
+  routeCasing: "careroute-route-casing",
+  routeCore: "careroute-route-core",
+  trafficRoute: "careroute-traffic-line"
+});
+
+function getMapLibre() {
+  if (typeof window !== "undefined" && window.maplibregl) {
+    return window.maplibregl;
+  }
+  return maplibreModule;
+}
 
 function readInitialMapStyle() {
   try {
@@ -90,6 +117,39 @@ function congestionLabel(factor) {
 const finite = (value, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
 const clamp = (value, min, max) => Math.min(max, Math.max(min, finite(value, min)));
 const statusColor = (status) => (status === "Available" ? "#16a34a" : status === "Moderate" ? "#f59e0b" : "#dc2626");
+
+export function toLngLat(point) {
+  if (Array.isArray(point) && point.length >= 2) {
+    return [
+      finite(point[0], VALENZUELA_CENTER_LNGLAT[0]),
+      finite(point[1], VALENZUELA_CENTER_LNGLAT[1])
+    ];
+  }
+  return [
+    finite(point?.lng ?? point?.lon, VALENZUELA_CENTER_LNGLAT[0]),
+    finite(point?.lat, VALENZUELA_CENTER_LNGLAT[1])
+  ];
+}
+
+function emptyFeatureCollection() {
+  return { type: "FeatureCollection", features: [] };
+}
+
+function createCirclePolygonGeoJSON(centerPoint, radiusMeters, steps = 40) {
+  const [lng, lat] = toLngLat(centerPoint);
+  const km = Math.max(0.01, finite(radiusMeters, 20) / 1000);
+  const dLat = km / 111.32;
+  const dLng = km / (111.32 * Math.max(0.1, Math.cos((lat * Math.PI) / 180)));
+  const ring = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const theta = (i / steps) * Math.PI * 2;
+    ring.push([lng + Math.cos(theta) * dLng, lat + Math.sin(theta) * dLat]);
+  }
+  return {
+    type: "FeatureCollection",
+    features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [ring] } }]
+  };
+}
 
 function distanceKm(a, b) {
   const lat = (finite(a?.lat, 14.7011) + finite(b?.lat, 14.7011)) / 2;
@@ -193,6 +253,7 @@ function makeRoute(start, destination, scenario, excludedEdge = "", penalizedRoa
       speedKmh: actualSpeed,
       from: NODES[a],
       to: NODES[b],
+      points: [NODES[a], NODES[b]],
       congestion: congestion > 1.45 ? "Heavy" : congestion > 1.15 ? "Moderate" : "Smooth"
     });
   });
@@ -205,7 +266,7 @@ function makeRoute(start, destination, scenario, excludedEdge = "", penalizedRoa
   const eta = Math.max(1, Math.round(finite(weightedMinutes, totalKm * 2.5)));
 
   if (!segments.length) {
-    segments.push({ road: "Local road", distanceKm: totalKm, speedKmh: totalKm / (eta / 60), from: start, to: destination, congestion: "Smooth" });
+    segments.push({ road: "Local road", distanceKm: totalKm, speedKmh: totalKm / (eta / 60), from: start, to: destination, points: [start, destination], congestion: "Smooth" });
   }
 
   return {
@@ -221,6 +282,7 @@ function makeRoute(start, destination, scenario, excludedEdge = "", penalizedRoa
       instruction: `${index === 0 ? "Head along" : "Continue on"} ${segment.road}`,
       road: segment.road,
       distanceKm: Number(segment.distanceKm.toFixed(2)),
+      points: segment.points,
       congestion: segment.congestion
     }))
   };
@@ -291,34 +353,38 @@ export function computeBearingDeg(from, to) {
 }
 
 export function createHospitalPin(photoUrl, clinicName = "Hospital", status = "default", code = "") {
-  const L = window.L;
-  const safeName = escapeHTML(clinicName || "Hospital");
+  const safeName = String(clinicName || "Hospital");
   const tier = resolveCapacityStatus(status);
   const modifierClass = `pin-teardrop--${tier}`;
-  const pillLabel = escapeHTML(derivePinCodeLabel(clinicName, code));
-  const trimmedUrl = typeof photoUrl === "string" ? photoUrl.trim() : "";
-  const innerHtml = trimmedUrl
-    ? `<img src="${escapeHTML(trimmedUrl)}" alt="${safeName}" loading="lazy" onerror="this.onerror=null;const fallback=document.createElement('span');fallback.className='pin-cross';fallback.setAttribute('aria-hidden','true');this.replaceWith(fallback);">`
-    : `<span class="pin-cross" aria-hidden="true"></span>`;
+  const pillLabel = escapeHTML(derivePinCodeLabel(safeName, code));
+  const html = `<div class="pin-teardrop ${modifierClass}"><div class="pin-inner"><span class="pin-cross" aria-hidden="true"></span></div></div><span class="pin-code-pill">${pillLabel}</span>`;
 
-  return L.divIcon({
-    className: "custom-hospital-pin",
-    html: `<div class="pin-teardrop ${modifierClass}"><div class="pin-inner">${innerHtml}</div></div><span class="pin-code-pill">${pillLabel}</span>`,
-    iconSize: [56, 68],
-    iconAnchor: [28, 66],
-    popupAnchor: [0, -64]
-  });
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "custom-hospital-pin";
+    el.title = safeName;
+    el.setAttribute("aria-label", safeName);
+    if (photoUrl) el.dataset.photoUrl = String(photoUrl);
+    el.innerHTML = html;
+    return el;
+  }
+
+  return { className: "custom-hospital-pin", html, title: safeName };
 }
 
 export function createUserLocationIcon(bearingDeg = 0) {
   const angle = finite(bearingDeg, 0);
-  return window.L.divIcon({
-    className: "user-location-pin",
-    html: `<div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true"></div></div>`,
-    iconSize: [56, 56],
-    iconAnchor: [28, 28],
-    popupAnchor: [0, -28]
-  });
+  const html = `<div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true"></div></div>`;
+
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const el = document.createElement("div");
+    el.className = "user-location-pin";
+    el.innerHTML = html;
+    return el;
+  }
+
+  return { className: "user-location-pin", html };
 }
 
 function normalizeHospitalName(name) {
@@ -423,9 +489,9 @@ function normalizeOsrmRoute(route) {
     })
   );
 
-  const distanceKm = Math.max(0.1, finite(route.distance, 0) / 1000);
+  const distanceKmVal = Math.max(0.1, finite(route.distance, 0) / 1000);
   const eta = Math.max(1, Math.round(Math.max(0, finite(route.duration, 0)) / 60));
-  const speedKmh = Number((distanceKm / (eta / 60)).toFixed(1));
+  const speedKmh = Number((distanceKmVal / (eta / 60)).toFixed(1));
   const hasCongestion = steps.some((step) => step.congestion !== "Smooth");
 
   return {
@@ -436,7 +502,7 @@ function normalizeOsrmRoute(route) {
       points: step.points,
       congestion: step.congestion
     })),
-    distanceKm: Number(distanceKm.toFixed(2)),
+    distanceKm: Number(distanceKmVal.toFixed(2)),
     eta,
     speedKmh: Number.isFinite(speedKmh) ? speedKmh : 0,
     hasCongestion,
@@ -490,11 +556,10 @@ export const mapService = {
   progressAnimation: null,
   currentNavigation: null,
   markerListener: null,
-  leafletLoader: null,
-  leafletMap: null,
-  leafletBaseLayers: [],
-  leafletHospitalLayer: null,
-  leafletRouteLayers: [],
+  map: null,
+  mapStyleReady: false,
+  hospitalMarkers: [],
+  originTrailMarker: null,
   overpassCache: new Map(),
   overpassInFlight: new Map(),
   lastOverpassPlaces: [],
@@ -506,10 +571,10 @@ export const mapService = {
   createHospitalPin,
   createUserLocationIcon,
   computeBearingDeg,
+  toLngLat,
   fetchWikipediaHospitalPhoto,
   vehicleMarker: null,
   vehicleHeadingDeg: null,
-  gpsAccuracyCircle: null,
   visualProgress: 0,
   forceOffline: false,
   renderToken: 0,
@@ -598,7 +663,7 @@ export const mapService = {
         }
 
         if (this.effectiveMode() === "offline") this.drawCanvas();
-        else this.updateLeafletVehicle();
+        else this.updateMapVehicle();
 
         window.dispatchEvent(new CustomEvent("careroute:gps", { detail: coords }));
       },
@@ -620,9 +685,8 @@ export const mapService = {
       navigator.geolocation.clearWatch(this.gpsWatchId);
       this.gpsWatchId = null;
     }
-    if (this.gpsAccuracyCircle && this.leafletMap) {
-      this.gpsAccuracyCircle.remove();
-      this.gpsAccuracyCircle = null;
+    if (this.map && this.mapStyleReady) {
+      this.map.getSource?.(SOURCE_IDS.gpsAccuracy)?.setData?.(emptyFeatureCollection());
     }
   },
 
@@ -652,8 +716,8 @@ export const mapService = {
         .map((seg) => clamp(finite(seg.freeFlowSpeed) / Math.max(5, finite(seg.currentSpeed)), 0.7, 3.0));
 
       const avgFactor = ratios.length ? ratios.reduce((a, b) => a + b, 0) / ratios.length : 1;
-      const distanceKm = Math.max(0.1, finite(route.distanceKm, 0.5));
-      const baseEta = Math.max(1, finite(route.eta, Math.round((distanceKm / 30) * 60)));
+      const distKm = Math.max(0.1, finite(route.distanceKm, 0.5));
+      const baseEta = Math.max(1, finite(route.eta, Math.round((distKm / 30) * 60)));
       const liveEta = Math.max(1, Math.round(baseEta * avgFactor));
       const liveCongestion = congestionLabel(avgFactor);
 
@@ -665,7 +729,7 @@ export const mapService = {
       return {
         ...route,
         eta: liveEta,
-        speedKmh: Number((distanceKm / Math.max(liveEta / 60, 1 / 60)).toFixed(1)),
+        speedKmh: Number((distKm / Math.max(liveEta / 60, 1 / 60)).toFixed(1)),
         hasCongestion: avgFactor > 1.2 || updatedSteps.some((s) => s.congestion !== "Smooth"),
         steps: updatedSteps,
         trafficMode: "live"
@@ -691,47 +755,16 @@ export const mapService = {
       .sort((a, b) => a.eta - b.eta || a.distanceKm - b.distanceKm)[0]?.hospital || null;
   },
 
-  async loadLeaflet() {
-    if (window.L?.map) return true;
-    if (!navigator.onLine) return false;
-    if (this.leafletLoader) return this.leafletLoader;
-
-    this.leafletLoader = new Promise((resolve) => {
-      let settled = false;
-      const finish = (loaded) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        resolve(loaded);
-      };
-      const timeout = setTimeout(() => finish(false), 8000);
-
-      if (!document.querySelector('link[href*="leaflet@1.9.4/dist/leaflet.css"]')) {
-        const stylesheet = document.createElement("link");
-        stylesheet.rel = "stylesheet";
-        stylesheet.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
-        stylesheet.onerror = () => {
-          stylesheet.remove();
-          finish(false);
-        };
-        document.head.appendChild(stylesheet);
-      }
-
-      const script = document.createElement("script");
-      script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-      script.async = true;
-      script.onload = () => finish(Boolean(window.L?.map));
-      script.onerror = () => finish(false);
-      document.head.appendChild(script);
-    });
-
-    const loaded = await this.leafletLoader;
-    if (!loaded) this.leafletLoader = null;
-    return loaded;
+  async loadMapLibre() {
+    const lib = getMapLibre();
+    if (lib?.Map) return true;
+    return false;
   },
 
   async requestOsrmRoute(start, destination) {
-    const coordinates = `${finite(start.lng, STARTING_POINTS[0].lng)},${finite(start.lat, STARTING_POINTS[0].lat)};${finite(destination.lng, 120.983)},${finite(destination.lat, 14.7011)}`;
+    const [startLng, startLat] = toLngLat(start);
+    const [destLng, destLat] = toLngLat(destination);
+    const coordinates = `${startLng},${startLat};${destLng},${destLat}`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
 
@@ -759,22 +792,30 @@ export const mapService = {
     if (this.container?.isConnected) this.renderOffline(this.container, this.options || {});
   },
 
+  clearHospitalMarkers() {
+    this.hospitalMarkers.forEach((marker) => marker.remove?.());
+    this.hospitalMarkers = [];
+  },
+
   cleanupActiveMap() {
     if (this.animation) cancelAnimationFrame(this.animation);
     this.animation = null;
     this.canvas = null;
-    this.vehicleMarker = null;
+    this.clearHospitalMarkers();
+    if (this.vehicleMarker) {
+      this.vehicleMarker.remove?.();
+      this.vehicleMarker = null;
+    }
+    if (this.originTrailMarker) {
+      this.originTrailMarker.remove?.();
+      this.originTrailMarker = null;
+    }
     this.vehicleHeadingDeg = null;
-    this.gpsAccuracyCircle = null;
-    this.leafletBaseLayers.forEach((layer) => layer.remove?.());
-    this.leafletBaseLayers = [];
-    this.leafletHospitalLayer = null;
-    this.leafletRouteLayers = [];
+    this.mapStyleReady = false;
     this.activeCardHospital = null;
-    if (this.leafletMap) {
-      this.leafletMap.off();
-      this.leafletMap.remove();
-      this.leafletMap = null;
+    if (this.map) {
+      this.map.remove?.();
+      this.map = null;
     }
   },
 
@@ -859,12 +900,27 @@ export const mapService = {
       </div>`;
   },
 
+  syncHospitalMarkerHighlights() {
+    const activeDestId = this.currentNavigation?.destination?.id || null;
+    const previewId = this.activeCardHospital?.id || null;
+    const highlightedId = previewId || activeDestId;
+
+    this.hospitalMarkers.forEach((marker) => {
+      const el = marker.getElement?.();
+      if (!el?.classList) return;
+      const markerId = el.dataset?.hospitalId || "";
+      el.classList.toggle("is-previewed", Boolean(previewId && markerId === previewId));
+      el.classList.toggle("is-selected", Boolean(highlightedId && markerId === highlightedId));
+    });
+  },
+
   openHospitalCard(hospital) {
     if (!hospital || !this.container) return;
     const cardEl = this.container.querySelector(".map-hospital-card");
     if (!cardEl) return;
 
     this.activeCardHospital = hospital;
+    this.syncHospitalMarkerHighlights();
     cardEl.hidden = false;
     cardEl.innerHTML = this.buildHospitalCardMarkup(hospital);
 
@@ -892,14 +948,15 @@ export const mapService = {
 
   closeHospitalCard() {
     this.activeCardHospital = null;
+    this.syncHospitalMarkerHighlights();
     const cardEl = this.container?.querySelector?.(".map-hospital-card");
     if (!cardEl) return;
     cardEl.classList.remove("is-open");
   },
 
   async fetchNearbyHospitals(centerLat, centerLng, radiusMeters = OVERPASS_RADIUS_METERS) {
-    const lat = finite(centerLat, 14.7011);
-    const lng = finite(centerLng, 120.983);
+    const lat = finite(centerLat, VALENZUELA_CENTER_LNGLAT[1]);
+    const lng = finite(centerLng, VALENZUELA_CENTER_LNGLAT[0]);
     const cacheKey = `${lat.toFixed(2)},${lng.toFixed(2)},${radiusMeters}`;
 
     const cached = this.overpassCache.get(cacheKey);
@@ -985,44 +1042,42 @@ out center tags;`;
     return requestPromise;
   },
 
-  renderLeafletHospitalMarkers(activeMap, container, overpassPlaces = []) {
-    const L = window.L;
-    if (!L || this.leafletMap !== activeMap || !this.leafletHospitalLayer) return;
+  renderHospitalMarkers(activeMap, container, overpassPlaces = []) {
+    const maplibregl = getMapLibre();
+    if (!maplibregl?.Marker || this.map !== activeMap) return;
 
-    this.leafletHospitalLayer.clearLayers();
+    this.clearHospitalMarkers();
     const localHospitals = storageService.getHospitals();
     const matchedLocalIds = new Set();
 
     const attachMarker = ({ lat, lng, initialPhotoUrl, clinicName, pinStatus, pinCode, selectPayload, isSelected, allowWikiLookup, sourceRecord }) => {
-      const marker = L.marker([finite(lat, 14.7011), finite(lng, 120.983)], {
-        icon: createHospitalPin(initialPhotoUrl, clinicName, pinStatus, pinCode),
-        title: clinicName,
-        alt: clinicName
-      });
-
-      if (isSelected) {
-        marker.on("add", () => marker.getElement()?.classList.add("is-selected"));
+      const element = createHospitalPin(initialPhotoUrl, clinicName, pinStatus, pinCode);
+      if (element.dataset) {
+        element.dataset.hospitalId = String(selectPayload.id || "");
       }
-      marker.on("click", (event) => {
-        L.DomEvent?.stopPropagation?.(event);
-        this.container?.querySelectorAll?.(".custom-hospital-pin.is-selected")?.forEach((el) => el.classList.remove("is-selected"));
-        marker.getElement()?.classList.add("is-selected");
+      if (isSelected) {
+        element.classList?.add?.("is-selected");
+      }
+
+      const handlePreview = (event) => {
+        event?.stopPropagation?.();
         this.openHospitalCard(selectPayload);
-        container.dispatchEvent(new CustomEvent("hospital:select", { detail: selectPayload }));
-      });
-      marker.addTo(this.leafletHospitalLayer);
+      };
+
+      element.addEventListener?.("click", handlePreview);
+
+      const marker = new maplibregl.Marker({ element, anchor: "bottom" })
+        .setLngLat(toLngLat({ lat, lng }))
+        .addTo(activeMap);
+      this.hospitalMarkers.push(marker);
 
       if (!initialPhotoUrl && allowWikiLookup) {
         this.lookupWikipediaPhotoCached(clinicName).then((thumbnailUrl) => {
           if (!thumbnailUrl) return;
           if (sourceRecord) sourceRecord.wikipediaPhotoUrl = thumbnailUrl;
           selectPayload.photoUrl = thumbnailUrl;
-          if (this.leafletMap !== activeMap || !this.leafletHospitalLayer?.hasLayer(marker)) return;
-          const currentlySelected = this.currentNavigation?.destination?.id === selectPayload.id || this.activeCardHospital?.id === selectPayload.id;
-          marker.setIcon(createHospitalPin(thumbnailUrl, clinicName, pinStatus, pinCode));
-          if (currentlySelected) {
-            marker.getElement()?.classList.add("is-selected");
-          }
+          if (this.map !== activeMap || !this.hospitalMarkers.includes(marker)) return;
+          if (element.dataset) element.dataset.photoUrl = thumbnailUrl;
           if (this.activeCardHospital?.id === selectPayload.id) {
             this.openHospitalCard({ ...this.activeCardHospital, photoUrl: thumbnailUrl });
           }
@@ -1106,7 +1161,7 @@ out center tags;`;
       }
     }
 
-    const mapCenter = activeMap.getCenter();
+    const mapCenter = activeMap.getCenter?.() || { lat: VALENZUELA_CENTER_LNGLAT[1], lng: VALENZUELA_CENTER_LNGLAT[0] };
     localHospitals.forEach((hospital) => {
       if (matchedLocalIds.has(hospital.id)) return;
       const isSelected = this.currentNavigation?.destination?.id === hospital.id;
@@ -1129,6 +1184,8 @@ out center tags;`;
         sourceRecord: null
       });
     });
+
+    this.syncHospitalMarkerHighlights();
   },
 
   getCachedWikipediaPhoto(hospitalName) {
@@ -1198,11 +1255,11 @@ out center tags;`;
   async render(container, options = {}) {
     if (!container) return;
     const token = ++this.renderToken;
-    const canReuseLeaflet =
+    const canReuseMap =
       this.effectiveMode() === "free" &&
       this.container === container &&
-      this.leafletMap &&
-      Boolean(container.querySelector(".leaflet-map"));
+      this.map &&
+      Boolean(container.querySelector(".maplibre-map"));
 
     this.container = container;
     this.options = options;
@@ -1211,10 +1268,10 @@ out center tags;`;
       this.startGpsTracking(options.gpsOptions);
     }
 
-    if (canReuseLeaflet) {
+    if (canReuseMap) {
       this.updateTopBarChips(container);
-      this.drawLeafletRoute();
-      this.renderLeafletHospitalMarkers(this.leafletMap, container, this.lastOverpassPlaces || []);
+      this.drawMapRoute({ fitBounds: true });
+      this.renderHospitalMarkers(this.map, container, this.lastOverpassPlaces || []);
       if (options.showCard && options.destination) {
         this.openHospitalCard(options.destination);
       } else if (this.activeCardHospital) {
@@ -1229,11 +1286,11 @@ out center tags;`;
     this.cleanupActiveMap();
 
     if (this.effectiveMode() === "free") {
-      const loaded = await this.loadLeaflet();
+      const loaded = await this.loadMapLibre();
       if (token !== this.renderToken || !container.isConnected) return;
       if (loaded) {
         try {
-          this.renderLeaflet(container, options);
+          this.renderMapLibre(container, options);
           return;
         } catch (err) {
           this.switchToOffline(err?.message || "Map failed to load");
@@ -1297,7 +1354,7 @@ out center tags;`;
 
     if (this.effectiveMode() === "free" && destination) {
       try {
-        if (!(await this.loadLeaflet())) throw new Error("Leaflet unavailable");
+        if (!(await this.loadMapLibre())) throw new Error("MapLibre unavailable");
         if (request !== this.routeCalculationToken) return result;
         const routes = await this.requestOsrmRoute(safeStart, destination);
         if (request !== this.routeCalculationToken) return result;
@@ -1349,78 +1406,113 @@ out center tags;`;
       transportStatus: this.getTransportStatus(0)
     };
 
-    if (this.leafletMap) this.drawLeafletRoute();
+    if (this.map) this.drawMapRoute({ fitBounds: true });
     else if (this.canvas) this.drawCanvas();
 
     return result;
   },
 
-  applyLeafletBaseLayer(activeMap = this.leafletMap) {
-    const L = window.L;
-    if (!L || !activeMap) return;
+  ensureMapSourcesAndLayers(activeMap = this.map) {
+    if (!activeMap || !this.mapStyleReady) return;
 
-    this.leafletBaseLayers.forEach((layer) => layer.remove?.());
-    this.leafletBaseLayers = [];
+    const styleLayers = activeMap.getStyle?.()?.layers || [];
+    const firstSymbolId = styleLayers.find((layer) => layer.type === "symbol")?.id;
 
-    const normalizedStyle = this.mapStyle === "satellite" ? "satellite" : "street";
-    this.mapStyle = normalizedStyle;
-    const tilePane = activeMap.getPane?.("tilePane");
-
-    let tileErrors = 0;
-    const attachTileErrorGuard = (layer) => {
-      layer.on?.("tileerror", () => {
-        if (this.leafletMap !== activeMap || !this.leafletBaseLayers.includes(layer)) return;
-        tileErrors += 1;
-        if (tileErrors >= 6) this.switchToOffline("Tiles unavailable");
-      });
-    };
-
-    if (normalizedStyle === "satellite") {
-      if (tilePane?.style) {
-        tilePane.style.filter = "none";
-      }
-      if (activeMap.createPane && !activeMap.getPane?.("satelliteLabelsPane")) {
-        const labelsPane = activeMap.createPane("satelliteLabelsPane");
-        if (labelsPane?.style) {
-          labelsPane.style.zIndex = "350";
-          labelsPane.style.pointerEvents = "none";
-        }
-      }
-
-      const imageryLayer = L.tileLayer(ESRI_WORLD_IMAGERY_URL, {
-        maxZoom: 19,
+    if (!activeMap.getSource?.(SOURCE_IDS.satellite)) {
+      activeMap.addSource?.(SOURCE_IDS.satellite, {
+        type: "raster",
+        tiles: ESRI_WORLD_IMAGERY_TILES,
+        tileSize: 256,
+        maxzoom: 19,
         attribution: "Tiles &copy; Esri"
       });
-      attachTileErrorGuard(imageryLayer);
-      imageryLayer.addTo(activeMap);
+    }
+    if (!activeMap.getLayer?.(LAYER_IDS.satellite)) {
+      activeMap.addLayer?.(
+        {
+          id: LAYER_IDS.satellite,
+          type: "raster",
+          source: SOURCE_IDS.satellite,
+          layout: { visibility: this.mapStyle === "satellite" ? "visible" : "none" },
+          paint: { "raster-fade-duration": 200 }
+        },
+        firstSymbolId
+      );
+    }
 
-      const referenceOptions = { maxZoom: 19 };
-      if (activeMap.getPane?.("satelliteLabelsPane")) {
-        referenceOptions.pane = "satelliteLabelsPane";
+    for (const sourceId of [SOURCE_IDS.gpsAccuracy, SOURCE_IDS.altRoute, SOURCE_IDS.primaryRoute, SOURCE_IDS.trafficRoute]) {
+      if (!activeMap.getSource?.(sourceId)) {
+        activeMap.addSource?.(sourceId, { type: "geojson", data: emptyFeatureCollection() });
       }
-      const roadsLayer = L.tileLayer(ESRI_WORLD_TRANSPORTATION_URL, { ...referenceOptions });
-      const placesLayer = L.tileLayer(ESRI_WORLD_PLACES_URL, { ...referenceOptions });
-      roadsLayer.addTo(activeMap);
-      placesLayer.addTo(activeMap);
+    }
 
-      this.leafletBaseLayers.push(imageryLayer, roadsLayer, placesLayer);
-    } else {
-      const streetLayer = L.tileLayer(OSM_STREET_TILES_URL, {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap contributors"
+    if (!activeMap.getLayer?.(LAYER_IDS.gpsAccuracyFill)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.gpsAccuracyFill,
+        type: "fill",
+        source: SOURCE_IDS.gpsAccuracy,
+        paint: { "fill-color": "#0284C7", "fill-opacity": 0.12 }
       });
-      attachTileErrorGuard(streetLayer);
-      streetLayer.addTo(activeMap);
+    }
+    if (!activeMap.getLayer?.(LAYER_IDS.gpsAccuracyLine)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.gpsAccuracyLine,
+        type: "line",
+        source: SOURCE_IDS.gpsAccuracy,
+        paint: { "line-color": "#0284C7", "line-width": 1.5, "line-opacity": 0.45 }
+      });
+    }
+    if (!activeMap.getLayer?.(LAYER_IDS.altRoute)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.altRoute,
+        type: "line",
+        source: SOURCE_IDS.altRoute,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#64748B", "line-width": 5, "line-opacity": 0.62, "line-dasharray": [2, 2] }
+      });
+    }
+    if (!activeMap.getLayer?.(LAYER_IDS.routeCasing)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.routeCasing,
+        type: "line",
+        source: SOURCE_IDS.primaryRoute,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#1E3A8A", "line-width": 11, "line-opacity": 0.92 }
+      });
+    }
+    if (!activeMap.getLayer?.(LAYER_IDS.routeCore)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.routeCore,
+        type: "line",
+        source: SOURCE_IDS.primaryRoute,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#0EA5E9", "line-width": 6, "line-opacity": 1 }
+      });
+    }
+    if (!activeMap.getLayer?.(LAYER_IDS.trafficRoute)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.trafficRoute,
+        type: "line",
+        source: SOURCE_IDS.trafficRoute,
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ["get", "color"], "line-width": 6, "line-opacity": 0.96 }
+      });
+    }
 
-      const streetContainer = streetLayer.getContainer?.();
-      if (streetContainer?.style) {
-        if (tilePane?.style) tilePane.style.filter = "none";
-        streetContainer.style.filter = STREET_POSITRON_FILTER;
-      } else if (tilePane?.style) {
-        tilePane.style.filter = STREET_POSITRON_FILTER;
+    this.applyBaseStyleVisibility(activeMap);
+  },
+
+  applyBaseStyleVisibility(activeMap = this.map) {
+    const normalizedStyle = this.mapStyle === "satellite" ? "satellite" : "street";
+    this.mapStyle = normalizedStyle;
+
+    if (activeMap && this.mapStyleReady) {
+      if (activeMap.getLayer?.(LAYER_IDS.satellite)) {
+        activeMap.setLayoutProperty?.(LAYER_IDS.satellite, "visibility", normalizedStyle === "satellite" ? "visible" : "none");
       }
-
-      this.leafletBaseLayers.push(streetLayer);
+      if (activeMap.getLayer?.("building-3d")) {
+        activeMap.setLayoutProperty?.("building-3d", "visibility", normalizedStyle === "satellite" ? "none" : "visible");
+      }
     }
 
     this.syncMapStyleButtons();
@@ -1444,17 +1536,19 @@ out center tags;`;
         localStorage.setItem("careroute.mapStyle", nextStyle);
       }
     } catch {}
-    if (this.leafletMap) {
-      this.applyLeafletBaseLayer(this.leafletMap);
+    if (this.map) {
+      this.ensureMapSourcesAndLayers(this.map);
+      this.applyBaseStyleVisibility(this.map);
     } else {
       this.syncMapStyleButtons();
     }
   },
 
-  renderLeaflet(container, options = {}) {
-    const L = window.L;
+  renderMapLibre(container, options = {}) {
+    const maplibregl = getMapLibre();
     this.container = container;
     this.canvas = null;
+
     const mode = this.currentNavigation?.trafficMode;
     const trafficBadge = mode === "live" ? "Live Traffic" : mode === "estimated" ? "Traffic Estimate" : "Offline";
     const rerouteBanner = this.currentNavigation?.rerouted
@@ -1462,7 +1556,7 @@ out center tags;`;
       : "";
     const currentStyle = this.mapStyle === "satellite" ? "satellite" : "street";
 
-    container.innerHTML = `<div class="leaflet-map" role="application" aria-label="Map"></div>
+    container.innerHTML = `<div class="maplibre-map" role="application" aria-label="Map"></div>
       <div class="map-top-bar">
         <span class="map-chip traffic-status">${trafficBadge}</span>
         ${rerouteBanner}
@@ -1476,163 +1570,190 @@ out center tags;`;
       </div>
       <div class="map-hospital-card" role="region" aria-label="Hospital details" hidden></div>`;
 
-    const cardElement = container.querySelector(".map-hospital-card");
-    if (cardElement) {
-      L.DomEvent?.disableClickPropagation?.(cardElement);
-      L.DomEvent?.disableScrollPropagation?.(cardElement);
-    }
-    const topActions = container.querySelector(".map-top-actions");
-    if (topActions) {
-      L.DomEvent?.disableClickPropagation?.(topActions);
+    const mapElement = container.querySelector(".maplibre-map");
+    const initial = this.liveGpsPosition || options.start || this.currentNavigation?.start || {
+      lat: VALENZUELA_CENTER_LNGLAT[1],
+      lng: VALENZUELA_CENTER_LNGLAT[0]
+    };
+
+    this.mapStyleReady = false;
+    this.map = new maplibregl.Map({
+      container: mapElement,
+      style: OPENFREEMAP_STREET_STYLE,
+      center: toLngLat(initial),
+      zoom: 13.5,
+      pitch: 0,
+      bearing: 0,
+      attributionControl: true
+    });
+
+    if (maplibregl.NavigationControl) {
+      this.map.addControl?.(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), "bottom-left");
     }
 
-    const mapElement = container.querySelector(".leaflet-map");
-    const initial = this.liveGpsPosition || options.start || this.currentNavigation?.start || { lat: 14.7011, lng: 120.983 };
-    this.leafletMap = L.map(mapElement, { scrollWheelZoom: true, zoomControl: false }).setView([initial.lat, initial.lng], 13);
-    L.control.zoom({ position: "bottomleft" }).addTo(this.leafletMap);
-    container.querySelector(".map-recenter").addEventListener("click", () => this.recenter());
+    container.querySelector(".map-recenter")?.addEventListener("click", () => this.recenter());
     container.querySelectorAll("[data-map-style]").forEach((btn) => {
       btn.addEventListener("click", () => this.setMapStyle(btn.getAttribute("data-map-style")));
     });
 
-    const activeMap = this.leafletMap;
+    const activeMap = this.map;
     this.vehicleMarker = null;
+    this.originTrailMarker = null;
     this.vehicleHeadingDeg = null;
-    this.gpsAccuracyCircle = null;
     this.visualProgress = finite(this.visualProgress ?? this.currentNavigation?.progress, 0);
 
     const syncZoomLabels = () => {
-      if (this.leafletMap !== activeMap) return;
-      container.classList.toggle("map-zoom-labels", activeMap.getZoom() >= 14);
+      if (this.map !== activeMap) return;
+      container.classList.toggle("map-zoom-labels", (activeMap.getZoom?.() ?? 13.5) >= 13.8);
     };
-    activeMap.on("zoomend", syncZoomLabels);
-    activeMap.on("click", () => this.closeHospitalCard());
 
-    this.applyLeafletBaseLayer(activeMap);
+    let tileErrors = 0;
+    activeMap.on?.("error", (event) => {
+      if (this.map !== activeMap) return;
+      if (event?.error && !this.mapStyleReady) {
+        tileErrors += 1;
+        if (tileErrors >= 4) this.switchToOffline("Vector map style unavailable");
+      }
+    });
 
-    this.leafletHospitalLayer = L.layerGroup().addTo(activeMap);
-    this.leafletRouteLayers = [];
-    this.drawLeafletRoute();
+    activeMap.on?.("load", () => {
+      if (this.map !== activeMap) return;
+      this.mapStyleReady = true;
+      this.ensureMapSourcesAndLayers(activeMap);
+      this.drawMapRoute({ fitBounds: true });
+      syncZoomLabels();
+    });
+
+    activeMap.on?.("zoomend", syncZoomLabels);
+    activeMap.on?.("click", () => this.closeHospitalCard());
+
     syncZoomLabels();
+    this.updateMapVehicle();
 
-    const initialCenter = activeMap.getCenter();
+    const initialCenter = activeMap.getCenter?.() || initial;
     let lastQueriedCenter = { lat: initialCenter.lat, lng: initialCenter.lng };
     this.lastOverpassPlaces = [];
-    this.renderLeafletHospitalMarkers(activeMap, container, []);
+    this.renderHospitalMarkers(activeMap, container, []);
 
     if (options.showCard && options.destination) {
       this.openHospitalCard(options.destination);
+    }
+
+    if (this.currentNavigation?.primary?.points?.length > 1) {
+      this.frameRouteBounds(this.currentNavigation.primary.points, { animate: false });
     }
 
     const refreshOverpassHospitals = async (center) => {
       lastQueriedCenter = { lat: center.lat, lng: center.lng };
       try {
         const overpassPlaces = await this.fetchNearbyHospitals(center.lat, center.lng, OVERPASS_RADIUS_METERS);
-        if (this.leafletMap !== activeMap) return;
+        if (this.map !== activeMap) return;
         this.lastOverpassPlaces = overpassPlaces;
-        this.renderLeafletHospitalMarkers(activeMap, container, overpassPlaces);
+        this.renderHospitalMarkers(activeMap, container, overpassPlaces);
       } catch {
-        if (this.leafletMap !== activeMap) return;
+        if (this.map !== activeMap) return;
         this.lastOverpassPlaces = [];
-        this.renderLeafletHospitalMarkers(activeMap, container, []);
+        this.renderHospitalMarkers(activeMap, container, []);
       }
     };
 
     refreshOverpassHospitals(initialCenter);
 
     let moveTimer = null;
-    activeMap.on("moveend", () => {
-      if (this.leafletMap !== activeMap) return;
+    activeMap.on?.("moveend", () => {
+      if (this.map !== activeMap) return;
       if (moveTimer) clearTimeout(moveTimer);
       moveTimer = setTimeout(() => {
-        if (this.leafletMap !== activeMap) return;
-        const nextCenter = activeMap.getCenter();
-        if (!lastQueriedCenter || distanceKm(lastQueriedCenter, nextCenter) >= 1.8) {
+        if (this.map !== activeMap) return;
+        const nextCenter = activeMap.getCenter?.();
+        if (nextCenter && (!lastQueriedCenter || distanceKm(lastQueriedCenter, nextCenter) >= 1.8)) {
           refreshOverpassHospitals(nextCenter);
         }
       }, 550);
     });
   },
 
-  drawLeafletRoute() {
-    const L = window.L;
-    const map = this.leafletMap;
-    if (!L || !map) return;
+  frameRouteBounds(points, { animate = true } = {}) {
+    const maplibregl = getMapLibre();
+    const map = this.map;
+    if (!map || !maplibregl?.LngLatBounds || !Array.isArray(points) || points.length < 2) return;
 
-    this.leafletRouteLayers.forEach((layer) => layer.remove());
-    this.leafletRouteLayers = [];
+    const bounds = new maplibregl.LngLatBounds();
+    points.forEach((pt) => bounds.extend(toLngLat(pt)));
+
+    const isMobile = Boolean(
+      this.container?.closest?.(".mobile-layout") ||
+      (typeof window !== "undefined" && window.innerWidth <= 900)
+    );
+    const padding = isMobile
+      ? { top: 58, bottom: 72, left: 36, right: 36 }
+      : { top: 72, bottom: 72, left: 68, right: 88 };
+
+    map.fitBounds?.(bounds, {
+      padding,
+      pitch: 45,
+      maxZoom: 15.8,
+      duration: animate ? 900 : 0
+    });
+  },
+
+  drawMapRoute({ fitBounds = true } = {}) {
+    const map = this.map;
+    if (!map) return;
 
     const result = this.currentNavigation;
-    const addLine = (points, lineOptions) => {
-      if (!Array.isArray(points) || points.length < 2) return null;
-      const line = L.polyline(points.map((point) => [point.lat, point.lng]), lineOptions).addTo(map);
-      this.leafletRouteLayers.push(line);
-      return line;
-    };
-
-    if (result?.alternative?.points?.length > 1) {
-      addLine(result.alternative.points, {
-        color: "#64748B",
-        weight: 4,
-        opacity: 0.55,
-        dashArray: "7 7",
-        lineCap: "round",
-        lineJoin: "round"
-      });
-    }
-
     const route = result?.primary;
-    if (route?.points?.length > 1) {
-      addLine(route.points, {
-        color: "#0369A1",
-        weight: 9,
-        opacity: 0.9,
-        lineCap: "round",
-        lineJoin: "round"
-      });
-      addLine(route.points, {
-        color: "#0EA5E9",
-        weight: 5,
-        opacity: 1,
-        lineCap: "round",
-        lineJoin: "round"
-      });
 
-      if (this.trafficEnabled && Array.isArray(route.steps)) {
+    if (this.mapStyleReady) {
+      this.ensureMapSourcesAndLayers(map);
+
+      const altCoords = Array.isArray(result?.alternative?.points) && result.alternative.points.length > 1
+        ? result.alternative.points.map(toLngLat)
+        : [];
+      map.getSource?.(SOURCE_IDS.altRoute)?.setData?.(
+        altCoords.length > 1
+          ? {
+              type: "FeatureCollection",
+              features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: altCoords } }]
+            }
+          : emptyFeatureCollection()
+      );
+
+      const primaryCoords = Array.isArray(route?.points) && route.points.length > 1
+        ? route.points.map(toLngLat)
+        : [];
+      map.getSource?.(SOURCE_IDS.primaryRoute)?.setData?.(
+        primaryCoords.length > 1
+          ? {
+              type: "FeatureCollection",
+              features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: primaryCoords } }]
+            }
+          : emptyFeatureCollection()
+      );
+
+      const trafficFeatures = [];
+      if (this.trafficEnabled && Array.isArray(route?.steps)) {
         route.steps.forEach((step) => {
           if (!Array.isArray(step.points) || step.points.length < 2) return;
           if (step.congestion !== "Heavy" && step.congestion !== "Moderate") return;
-          const color = step.congestion === "Heavy" ? "#EF4444" : "#F59E0B";
-          addLine(step.points, {
-            color,
-            weight: 5,
-            opacity: 0.96,
-            lineCap: "round",
-            lineJoin: "round"
+          trafficFeatures.push({
+            type: "Feature",
+            properties: { color: step.congestion === "Heavy" ? "#EF4444" : "#F59E0B" },
+            geometry: { type: "LineString", coordinates: step.points.map(toLngLat) }
           });
         });
       }
-
-      const bounds = L.latLngBounds(route.points.map((point) => [point.lat, point.lng]));
-      if (bounds.isValid()) map.fitBounds(bounds.pad(0.14), { maxZoom: 15 });
+      map.getSource?.(SOURCE_IDS.trafficRoute)?.setData?.({
+        type: "FeatureCollection",
+        features: trafficFeatures
+      });
     }
 
-    const currentProgress = finite(this.visualProgress ?? result?.progress, 0);
-    const start = route?.points?.[0] || result?.start || this.options?.start;
-    if (start && !this.liveGpsPosition && currentProgress > 0.01) {
-      const origin = L.circleMarker([finite(start.lat, 14.7011), finite(start.lng, 120.983)], {
-        radius: 6,
-        color: "#FFFFFF",
-        weight: 2,
-        fillColor: "#0F172A",
-        fillOpacity: 1
-      })
-        .bindTooltip("Start", { direction: "top" })
-        .addTo(map);
-      this.leafletRouteLayers.push(origin);
+    if (fitBounds && Array.isArray(route?.points) && route.points.length > 1) {
+      this.frameRouteBounds(route.points, { animate: true });
     }
 
-    this.updateLeafletVehicle();
+    this.updateMapVehicle();
   },
 
   renderOffline(container, options = {}) {
@@ -1671,7 +1792,6 @@ out center tags;`;
       });
       if (hospital) {
         this.openHospitalCard(hospital);
-        container.dispatchEvent(new CustomEvent("hospital:select", { detail: hospital }));
       } else {
         this.closeHospitalCard();
       }
@@ -1845,15 +1965,17 @@ out center tags;`;
       const fraction = Math.min(1, (now - started) / duration);
       this.visualProgress = from + (target - from) * fraction;
       if (this.effectiveMode() === "offline") this.drawCanvas();
-      else this.updateLeafletVehicle();
+      else this.updateMapVehicle();
       if (fraction < 1) this.progressAnimation = requestAnimationFrame(animate);
       else this.progressAnimation = null;
     };
     this.progressAnimation = requestAnimationFrame(animate);
   },
 
-  updateLeafletVehicle() {
-    if (!this.leafletMap || !window.L) return;
+  updateMapVehicle() {
+    const maplibregl = getMapLibre();
+    if (!this.map || !maplibregl?.Marker) return;
+
     const points = this.currentNavigation?.primary?.points;
     const fallbackStart = this.currentNavigation?.start || this.options?.start || null;
     const destination = this.currentNavigation?.destination || this.options?.destination || null;
@@ -1882,48 +2004,46 @@ out center tags;`;
       this.vehicleHeadingDeg += delta;
     }
 
-    const label = this.liveGpsPosition ? "Live GPS Location" : "Current Location";
+    const lngLat = toLngLat(point);
     if (!this.vehicleMarker) {
-      this.vehicleMarker = window.L.marker([finite(point.lat, 14.7011), finite(point.lng, 120.983)], {
-        icon: createUserLocationIcon(this.vehicleHeadingDeg),
-        title: label,
-        alt: label,
-        zIndexOffset: 900
-      });
-      this.vehicleMarker.addTo(this.leafletMap);
+      const element = createUserLocationIcon(this.vehicleHeadingDeg);
+      this.vehicleMarker = new maplibregl.Marker({ element, anchor: "center" })
+        .setLngLat(lngLat)
+        .addTo(this.map);
     } else {
-      this.vehicleMarker.setLatLng([finite(point.lat, 14.7011), finite(point.lng, 120.983)]);
+      this.vehicleMarker.setLngLat(lngLat);
       const arrowEl = this.vehicleMarker.getElement?.()?.querySelector?.(".user-location-arrow");
       if (arrowEl) {
         arrowEl.style.transform = `rotate(${this.vehicleHeadingDeg.toFixed(1)}deg)`;
       }
     }
 
-    if (this.liveGpsPosition) {
-      const radius = clamp(finite(this.liveGpsPosition.accuracy, 20), 10, 500);
-      if (!this.gpsAccuracyCircle) {
-        this.gpsAccuracyCircle = window.L.circle([point.lat, point.lng], {
-          radius,
-          color: "#0284C7",
-          weight: 1,
-          fillColor: "#0284C7",
-          fillOpacity: 0.12
-        }).addTo(this.leafletMap);
+    if (this.mapStyleReady) {
+      if (this.liveGpsPosition) {
+        const radius = clamp(finite(this.liveGpsPosition.accuracy, 20), 10, 500);
+        this.map.getSource?.(SOURCE_IDS.gpsAccuracy)?.setData?.(createCirclePolygonGeoJSON(point, radius));
       } else {
-        this.gpsAccuracyCircle.setLatLng([point.lat, point.lng]).setRadius(radius);
+        this.map.getSource?.(SOURCE_IDS.gpsAccuracy)?.setData?.(emptyFeatureCollection());
       }
     }
   },
 
   recenter() {
     const routePoints = this.currentNavigation?.primary?.points;
-    if (this.leafletMap && window.L) {
-      if (routePoints?.length > 1) {
-        const bounds = window.L.latLngBounds(routePoints.map((point) => [point.lat, point.lng]));
-        if (bounds.isValid()) this.leafletMap.flyToBounds(bounds.pad(0.14), { maxZoom: 15, duration: 0.8 });
+    if (this.map) {
+      if (Array.isArray(routePoints) && routePoints.length > 1) {
+        this.frameRouteBounds(routePoints, { animate: true });
       } else {
-        const point = this.liveGpsPosition || this.currentNavigation?.start || this.options?.start || { lat: 14.7011, lng: 120.983 };
-        this.leafletMap.flyTo([point.lat, point.lng], 14, { duration: 0.8 });
+        const point = this.liveGpsPosition || this.currentNavigation?.start || this.options?.start || {
+          lat: VALENZUELA_CENTER_LNGLAT[1],
+          lng: VALENZUELA_CENTER_LNGLAT[0]
+        };
+        this.map.flyTo?.({
+          center: toLngLat(point),
+          zoom: 14.5,
+          pitch: 45,
+          duration: 850
+        });
       }
     } else if (this.canvas) {
       this.drawCanvas();
@@ -1943,5 +2063,5 @@ out center tags;`;
 
 window.addEventListener("resize", () => {
   if (mapService.canvas) mapService.drawCanvas();
-  if (mapService.leafletMap) mapService.leafletMap.invalidateSize();
+  if (mapService.map) mapService.map.resize?.();
 });

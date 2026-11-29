@@ -11,4 +11,5 @@ js/config.local.js
 dist/
 build/
 coverage/
+node_modules/
 *.log

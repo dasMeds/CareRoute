@@ -60,8 +60,8 @@ class CareRouteApp {
     document.querySelector("#desktopView").classList.toggle("active", view === "desktop");
     document.querySelector("#mainContent .page")?.classList.toggle("mobile-layout", view === "mobile");
     requestAnimationFrame(() => {
-      if (mapService.leafletMap) {
-        mapService.leafletMap.invalidateSize();
+      if (mapService.map) {
+        mapService.map.resize();
         mapService.recenter();
       } else if (mapService.canvas) {
         mapService.drawCanvas();
