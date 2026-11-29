@@ -8,9 +8,11 @@ const DEFAULT_TRAFFIC_API_KEY = "Td7NkxMVT7JOeJkDvMwLKPgnle0wtHrU";
 const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
 const OVERPASS_RADIUS_METERS = 5000;
 const OVERPASS_CACHE_TTL_MS = 5 * 60 * 1000;
-const CARTO_POSITRON_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+const OSM_STREET_TILES_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+const STREET_POSITRON_FILTER = "grayscale(0.82) contrast(0.94) brightness(1.05)";
 const ESRI_WORLD_IMAGERY_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
-const CARTO_VOYAGER_LABELS_URL = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png";
+const ESRI_WORLD_TRANSPORTATION_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}";
+const ESRI_WORLD_PLACES_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
 
 function readInitialMapStyle() {
   try {
@@ -1362,6 +1364,7 @@ out center tags;`;
 
     const normalizedStyle = this.mapStyle === "satellite" ? "satellite" : "street";
     this.mapStyle = normalizedStyle;
+    const tilePane = activeMap.getPane?.("tilePane");
 
     let tileErrors = 0;
     const attachTileErrorGuard = (layer) => {
@@ -1373,6 +1376,9 @@ out center tags;`;
     };
 
     if (normalizedStyle === "satellite") {
+      if (tilePane?.style) {
+        tilePane.style.filter = "none";
+      }
       if (activeMap.createPane && !activeMap.getPane?.("satelliteLabelsPane")) {
         const labelsPane = activeMap.createPane("satelliteLabelsPane");
         if (labelsPane?.style) {
@@ -1388,26 +1394,32 @@ out center tags;`;
       attachTileErrorGuard(imageryLayer);
       imageryLayer.addTo(activeMap);
 
-      const labelOptions = {
-        subdomains: "abcd",
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap &copy; CARTO"
-      };
+      const referenceOptions = { maxZoom: 19 };
       if (activeMap.getPane?.("satelliteLabelsPane")) {
-        labelOptions.pane = "satelliteLabelsPane";
+        referenceOptions.pane = "satelliteLabelsPane";
       }
-      const labelsLayer = L.tileLayer(CARTO_VOYAGER_LABELS_URL, labelOptions);
-      labelsLayer.addTo(activeMap);
+      const roadsLayer = L.tileLayer(ESRI_WORLD_TRANSPORTATION_URL, { ...referenceOptions });
+      const placesLayer = L.tileLayer(ESRI_WORLD_PLACES_URL, { ...referenceOptions });
+      roadsLayer.addTo(activeMap);
+      placesLayer.addTo(activeMap);
 
-      this.leafletBaseLayers.push(imageryLayer, labelsLayer);
+      this.leafletBaseLayers.push(imageryLayer, roadsLayer, placesLayer);
     } else {
-      const streetLayer = L.tileLayer(CARTO_POSITRON_URL, {
-        subdomains: "abcd",
+      const streetLayer = L.tileLayer(OSM_STREET_TILES_URL, {
         maxZoom: 19,
-        attribution: "&copy; OpenStreetMap &copy; CARTO"
+        attribution: "&copy; OpenStreetMap contributors"
       });
       attachTileErrorGuard(streetLayer);
       streetLayer.addTo(activeMap);
+
+      const streetContainer = streetLayer.getContainer?.();
+      if (streetContainer?.style) {
+        if (tilePane?.style) tilePane.style.filter = "none";
+        streetContainer.style.filter = STREET_POSITRON_FILTER;
+      } else if (tilePane?.style) {
+        tilePane.style.filter = STREET_POSITRON_FILTER;
+      }
+
       this.leafletBaseLayers.push(streetLayer);
     }
 
