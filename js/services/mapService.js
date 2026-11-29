@@ -51,25 +51,25 @@ function readInitialMapStyle() {
 }
 
 const STARTING_POINTS = [
-  { name: "PLV Maysan Campus", lat: 14.7113, lng: 120.9734 },
-  { name: "Karuhatan", lat: 14.6889, lng: 120.9810 },
-  { name: "Malinta", lat: 14.6962, lng: 120.9808 },
-  { name: "Marulas", lat: 14.6756, lng: 120.9822 },
-  { name: "Malanday", lat: 14.7165, lng: 120.9617 }
+  { name: "PLV Maysan Campus", lat: 14.69810, lng: 120.97882 },
+  { name: "Karuhatan", lat: 14.68995, lng: 120.97400 },
+  { name: "Malinta", lat: 14.69480, lng: 120.96450 },
+  { name: "Marulas", lat: 14.67377, lng: 120.98174 },
+  { name: "Malanday", lat: 14.71523, lng: 120.95750 }
 ];
 
 const NODES = {
-  PLV: { lat: 14.7113, lng: 120.9734 },
-  MAYSAN: { lat: 14.7052, lng: 120.9705 },
-  KARUHATAN: { lat: 14.6910, lng: 120.9740 },
-  MALANDAY: { lat: 14.7160, lng: 120.9620 },
-  NLEX: { lat: 14.7190, lng: 120.9555 },
-  POLO: { lat: 14.7280, lng: 120.9555 },
-  PASO: { lat: 14.7070, lng: 120.9580 },
-  MALINTA: { lat: 14.6960, lng: 120.9800 },
-  MARULAS: { lat: 14.6810, lng: 120.9810 },
-  SOUTH: { lat: 14.6700, lng: 120.9820 },
-  GOV: { lat: 14.6910, lng: 120.9890 }
+  PLV: { lat: 14.69810, lng: 120.97882 },
+  MAYSAN: { lat: 14.69774, lng: 120.97923 },
+  KARUHATAN: { lat: 14.68995, lng: 120.97400 },
+  MALANDAY: { lat: 14.71523, lng: 120.95750 },
+  NLEX: { lat: 14.70250, lng: 120.99500 },
+  POLO: { lat: 14.70660, lng: 120.94665 },
+  PASO: { lat: 14.70620, lng: 120.95353 },
+  MALINTA: { lat: 14.69480, lng: 120.96450 },
+  MARULAS: { lat: 14.67808, lng: 120.98047 },
+  SOUTH: { lat: 14.67185, lng: 120.98282 },
+  GOV: { lat: 14.68595, lng: 120.99564 }
 };
 
 const EDGES = [
@@ -1844,11 +1844,11 @@ out center tags;`;
     const bounds = this.canvas?.getBoundingClientRect();
     const width = Math.max(320, bounds?.width || 900);
     const height = Math.max(300, bounds?.height || 510);
-    const lng = finite(point?.lng, 120.983);
-    const lat = finite(point?.lat, 14.7011);
+    const lng = finite(point?.lng, 120.974);
+    const lat = finite(point?.lat, 14.694);
     return {
-      x: ((lng - 120.945) / 0.055) * width,
-      y: ((14.738 - lat) / 0.076) * height
+      x: ((lng - 120.942) / 0.072) * width,
+      y: ((14.722 - lat) / 0.056) * height
     };
   },
 

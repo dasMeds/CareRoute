@@ -52,6 +52,13 @@ export const storageService = {
       return {
         ...defaults,
         ...current,
+        name: defaults.name,
+        code: defaults.code,
+        category: defaults.category,
+        type: defaults.type,
+        address: defaults.address,
+        lat: defaults.lat,
+        lng: defaults.lng,
         photoUrl: current.photoUrl || current.image || defaults.photoUrl || defaults.image || null,
         specialties: Array.isArray(current.specialties) ? current.specialties : defaults.specialties,
         specialtyAvailability: {
