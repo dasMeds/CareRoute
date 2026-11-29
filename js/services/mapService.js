@@ -357,34 +357,44 @@ export function createHospitalPin(photoUrl, clinicName = "Hospital", status = "d
   const tier = resolveCapacityStatus(status);
   const modifierClass = `pin-teardrop--${tier}`;
   const pillLabel = escapeHTML(derivePinCodeLabel(safeName, code));
-  const html = `<div class="pin-teardrop ${modifierClass}"><div class="pin-inner"><span class="pin-cross" aria-hidden="true"></span></div></div><span class="pin-code-pill">${pillLabel}</span>`;
+  const pinInnerHtml = `<div class="pin-teardrop ${modifierClass}"><div class="pin-inner"><span class="pin-cross" aria-hidden="true"></span></div></div><span class="pin-code-pill">${pillLabel}</span>`;
 
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.className = "custom-hospital-pin";
-    el.title = safeName;
-    el.setAttribute("aria-label", safeName);
-    if (photoUrl) el.dataset.photoUrl = String(photoUrl);
-    el.innerHTML = html;
-    return el;
+    const hostEl = document.createElement("div");
+    hostEl.className = "hospital-marker-host";
+    hostEl.title = safeName;
+    if (photoUrl) hostEl.dataset.photoUrl = String(photoUrl);
+
+    const buttonHtml = `<button type="button" class="custom-hospital-pin" aria-label="${escapeHTML(safeName)}">${pinInnerHtml}</button>`;
+    if (typeof hostEl.appendChild === "function") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "custom-hospital-pin";
+      btn.title = safeName;
+      btn.setAttribute("aria-label", safeName);
+      btn.innerHTML = pinInnerHtml;
+      hostEl.appendChild(btn);
+    } else {
+      hostEl.innerHTML = buttonHtml;
+    }
+    return hostEl;
   }
 
-  return { className: "custom-hospital-pin", html, title: safeName };
+  return { className: "hospital-marker-host", html: `<button type="button" class="custom-hospital-pin">${pinInnerHtml}</button>`, title: safeName };
 }
 
 export function createUserLocationIcon(bearingDeg = 0) {
   const angle = finite(bearingDeg, 0);
-  const html = `<div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true"></div></div>`;
+  const innerHtml = `<div class="user-location-pin"><div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true"></div></div></div>`;
 
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
-    const el = document.createElement("div");
-    el.className = "user-location-pin";
-    el.innerHTML = html;
-    return el;
+    const hostEl = document.createElement("div");
+    hostEl.className = "user-marker-host";
+    hostEl.innerHTML = innerHtml;
+    return hostEl;
   }
 
-  return { className: "user-location-pin", html };
+  return { className: "user-marker-host", html: innerHtml };
 }
 
 function normalizeHospitalName(name) {
@@ -559,6 +569,7 @@ export const mapService = {
   map: null,
   mapStyleReady: false,
   hospitalMarkers: [],
+  hospitalMarkersById: new Map(),
   originTrailMarker: null,
   overpassCache: new Map(),
   overpassInFlight: new Map(),
@@ -793,7 +804,9 @@ export const mapService = {
   },
 
   clearHospitalMarkers() {
-    this.hospitalMarkers.forEach((marker) => marker.remove?.());
+    this.hospitalMarkersById.forEach((record) => record.marker?.remove?.());
+    this.hospitalMarkersById.clear();
+    this.hospitalMarkers.forEach((marker) => marker?.remove?.());
     this.hospitalMarkers = [];
   },
 
@@ -905,12 +918,13 @@ export const mapService = {
     const previewId = this.activeCardHospital?.id || null;
     const highlightedId = previewId || activeDestId;
 
-    this.hospitalMarkers.forEach((marker) => {
-      const el = marker.getElement?.();
-      if (!el?.classList) return;
-      const markerId = el.dataset?.hospitalId || "";
-      el.classList.toggle("is-previewed", Boolean(previewId && markerId === previewId));
-      el.classList.toggle("is-selected", Boolean(highlightedId && markerId === highlightedId));
+    this.hospitalMarkersById.forEach((record, id) => {
+      const isPreview = Boolean(previewId && id === previewId);
+      const isSelected = Boolean(highlightedId && id === highlightedId);
+      record.hostEl?.classList?.toggle?.("is-previewed", isPreview);
+      record.hostEl?.classList?.toggle?.("is-selected", isSelected);
+      record.pinEl?.classList?.toggle?.("is-previewed", isPreview);
+      record.pinEl?.classList?.toggle?.("is-selected", isSelected);
     });
   },
 
@@ -1046,50 +1060,15 @@ out center tags;`;
     const maplibregl = getMapLibre();
     if (!maplibregl?.Marker || this.map !== activeMap) return;
 
-    this.clearHospitalMarkers();
     const localHospitals = storageService.getHospitals();
-    const matchedLocalIds = new Set();
-
-    const attachMarker = ({ lat, lng, initialPhotoUrl, clinicName, pinStatus, pinCode, selectPayload, isSelected, allowWikiLookup, sourceRecord }) => {
-      const element = createHospitalPin(initialPhotoUrl, clinicName, pinStatus, pinCode);
-      if (element.dataset) {
-        element.dataset.hospitalId = String(selectPayload.id || "");
-      }
-      if (isSelected) {
-        element.classList?.add?.("is-selected");
-      }
-
-      const handlePreview = (event) => {
-        event?.stopPropagation?.();
-        this.openHospitalCard(selectPayload);
-      };
-
-      element.addEventListener?.("click", handlePreview);
-
-      const marker = new maplibregl.Marker({ element, anchor: "bottom" })
-        .setLngLat(toLngLat({ lat, lng }))
-        .addTo(activeMap);
-      this.hospitalMarkers.push(marker);
-
-      if (!initialPhotoUrl && allowWikiLookup) {
-        this.lookupWikipediaPhotoCached(clinicName).then((thumbnailUrl) => {
-          if (!thumbnailUrl) return;
-          if (sourceRecord) sourceRecord.wikipediaPhotoUrl = thumbnailUrl;
-          selectPayload.photoUrl = thumbnailUrl;
-          if (this.map !== activeMap || !this.hospitalMarkers.includes(marker)) return;
-          if (element.dataset) element.dataset.photoUrl = thumbnailUrl;
-          if (this.activeCardHospital?.id === selectPayload.id) {
-            this.openHospitalCard({ ...this.activeCardHospital, photoUrl: thumbnailUrl });
-          }
-        });
-      }
-    };
+    const matchedOsmByLocalId = new Map();
+    const unmatchedOsmPlaces = [];
 
     for (const osmPlace of overpassPlaces) {
       const osmNorm = normalizeHospitalName(osmPlace.name);
       const osmTokens = significantHospitalTokens(osmPlace.name);
       const matchedLocal = localHospitals.find((local) => {
-        if (matchedLocalIds.has(local.id)) return false;
+        if (matchedOsmByLocalId.has(local.id)) return false;
         const localNorm = normalizeHospitalName(local.name);
         if (osmNorm && localNorm && osmNorm === localNorm) return true;
         const dist = distanceKm(local, osmPlace);
@@ -1106,85 +1085,147 @@ out center tags;`;
       });
 
       if (matchedLocal) {
-        matchedLocalIds.add(matchedLocal.id);
-        const displayName = matchedLocal.name || osmPlace.name;
-        const localPhotoUrl = getLocalFacilityPhotoUrl(matchedLocal);
-        const cachedWikiUrl = this.getCachedWikipediaPhoto(displayName);
-        const photoUrl = localPhotoUrl || osmPlace.photoUrl || osmPlace.wikipediaPhotoUrl || cachedWikiUrl || null;
-        const pinStatus = resolveCapacityStatus(matchedLocal.status, matchedLocal.available);
-        const isSelected = this.currentNavigation?.destination?.id === matchedLocal.id;
-        attachMarker({
-          lat: osmPlace.lat,
-          lng: osmPlace.lng,
-          initialPhotoUrl: photoUrl,
-          clinicName: displayName,
-          pinStatus,
-          pinCode: matchedLocal.code,
-          selectPayload: { ...matchedLocal, lat: osmPlace.lat, lng: osmPlace.lng, photoUrl },
-          isSelected,
-          allowWikiLookup: !localPhotoUrl && !osmPlace.photoUrl,
-          sourceRecord: osmPlace
-        });
+        matchedOsmByLocalId.set(matchedLocal.id, osmPlace);
       } else {
-        const cachedWikiUrl = this.getCachedWikipediaPhoto(osmPlace.name);
-        const photoUrl = osmPlace.photoUrl || osmPlace.wikipediaPhotoUrl || cachedWikiUrl || null;
-        const isSelected = this.currentNavigation?.destination?.id === osmPlace.osmId;
-        const osmHospitalPayload = {
-          id: osmPlace.osmId,
-          code: derivePinCodeLabel(osmPlace.name, "OSM"),
-          name: osmPlace.name,
-          category: "Hospital",
-          type: "OpenStreetMap Hospital",
-          address: osmPlace.address,
-          lat: osmPlace.lat,
-          lng: osmPlace.lng,
-          status: "OSM Verified",
-          available: 1,
-          total: 1,
-          specialties: ["Emergency"],
-          specialtyAvailability: { Emergency: true },
-          photoUrl,
-          isOsmOnly: true
-        };
-        attachMarker({
-          lat: osmPlace.lat,
-          lng: osmPlace.lng,
-          initialPhotoUrl: photoUrl,
-          clinicName: osmPlace.name,
-          pinStatus: "default",
-          pinCode: osmHospitalPayload.code,
-          selectPayload: osmHospitalPayload,
-          isSelected,
-          allowWikiLookup: !osmPlace.photoUrl,
-          sourceRecord: osmPlace
-        });
+        unmatchedOsmPlaces.push(osmPlace);
       }
     }
 
+    const desiredById = new Map();
     const mapCenter = activeMap.getCenter?.() || { lat: VALENZUELA_CENTER_LNGLAT[1], lng: VALENZUELA_CENTER_LNGLAT[0] };
-    localHospitals.forEach((hospital) => {
-      if (matchedLocalIds.has(hospital.id)) return;
-      const isSelected = this.currentNavigation?.destination?.id === hospital.id;
-      if (overpassPlaces.length > 0 && !isSelected && distanceKm(hospital, mapCenter) > 6) return;
 
+    localHospitals.forEach((hospital) => {
+      const isSelected = this.currentNavigation?.destination?.id === hospital.id || this.activeCardHospital?.id === hospital.id;
+      if (overpassPlaces.length > 0 && !isSelected && distanceKm(hospital, mapCenter) > 8) return;
+
+      const matchedOsm = matchedOsmByLocalId.get(hospital.id) || null;
       const localPhotoUrl = getLocalFacilityPhotoUrl(hospital);
       const cachedWikiUrl = this.getCachedWikipediaPhoto(hospital.name);
-      const photoUrl = localPhotoUrl || cachedWikiUrl || null;
+      const photoUrl = localPhotoUrl || matchedOsm?.photoUrl || matchedOsm?.wikipediaPhotoUrl || cachedWikiUrl || null;
       const pinStatus = resolveCapacityStatus(hospital.status, hospital.available);
-      attachMarker({
+
+      desiredById.set(hospital.id, {
+        id: hospital.id,
         lat: hospital.lat,
         lng: hospital.lng,
         initialPhotoUrl: photoUrl,
         clinicName: hospital.name,
         pinStatus,
         pinCode: hospital.code,
-        selectPayload: { ...hospital, photoUrl },
-        isSelected,
-        allowWikiLookup: !localPhotoUrl,
-        sourceRecord: null
+        selectPayload: { ...hospital, lat: hospital.lat, lng: hospital.lng, photoUrl },
+        allowWikiLookup: !localPhotoUrl && !matchedOsm?.photoUrl,
+        sourceRecord: matchedOsm
       });
     });
 
+    unmatchedOsmPlaces.forEach((osmPlace) => {
+      const cachedWikiUrl = this.getCachedWikipediaPhoto(osmPlace.name);
+      const photoUrl = osmPlace.photoUrl || osmPlace.wikipediaPhotoUrl || cachedWikiUrl || null;
+      const osmHospitalPayload = {
+        id: osmPlace.osmId,
+        code: derivePinCodeLabel(osmPlace.name, "OSM"),
+        name: osmPlace.name,
+        category: "Hospital",
+        type: "OpenStreetMap Hospital",
+        address: osmPlace.address,
+        lat: osmPlace.lat,
+        lng: osmPlace.lng,
+        status: "OSM Verified",
+        available: 1,
+        total: 1,
+        specialties: ["Emergency"],
+        specialtyAvailability: { Emergency: true },
+        photoUrl,
+        isOsmOnly: true
+      };
+
+      desiredById.set(osmPlace.osmId, {
+        id: osmPlace.osmId,
+        lat: osmPlace.lat,
+        lng: osmPlace.lng,
+        initialPhotoUrl: photoUrl,
+        clinicName: osmPlace.name,
+        pinStatus: "default",
+        pinCode: osmHospitalPayload.code,
+        selectPayload: osmHospitalPayload,
+        allowWikiLookup: !osmPlace.photoUrl,
+        sourceRecord: osmPlace
+      });
+    });
+
+    for (const [existingId, record] of this.hospitalMarkersById.entries()) {
+      if (!desiredById.has(existingId)) {
+        record.marker?.remove?.();
+        this.hospitalMarkersById.delete(existingId);
+      }
+    }
+
+    for (const [id, spec] of desiredById.entries()) {
+      const existing = this.hospitalMarkersById.get(id);
+      if (existing) {
+        existing.selectPayload = spec.selectPayload;
+        if (existing.pinStatus !== spec.pinStatus) {
+          const teardropEl = existing.hostEl?.querySelector?.(".pin-teardrop");
+          if (teardropEl) {
+            teardropEl.className = `pin-teardrop pin-teardrop--${spec.pinStatus}`;
+          }
+          existing.pinStatus = spec.pinStatus;
+        }
+        if (existing.lat !== spec.lat || existing.lng !== spec.lng) {
+          existing.lat = spec.lat;
+          existing.lng = spec.lng;
+          existing.marker.setLngLat(toLngLat(spec));
+        }
+        if (spec.initialPhotoUrl && existing.hostEl?.dataset) {
+          existing.hostEl.dataset.photoUrl = spec.initialPhotoUrl;
+        }
+        continue;
+      }
+
+      const hostEl = createHospitalPin(spec.initialPhotoUrl, spec.clinicName, spec.pinStatus, spec.pinCode);
+      if (hostEl.dataset) {
+        hostEl.dataset.hospitalId = String(id);
+      }
+      const pinEl = hostEl.querySelector?.(".custom-hospital-pin") || hostEl;
+
+      const record = {
+        id,
+        lat: spec.lat,
+        lng: spec.lng,
+        pinStatus: spec.pinStatus,
+        selectPayload: spec.selectPayload,
+        hostEl,
+        pinEl,
+        marker: null
+      };
+
+      const handlePreview = (event) => {
+        event?.stopPropagation?.();
+        this.openHospitalCard(record.selectPayload);
+      };
+      hostEl.addEventListener?.("click", handlePreview);
+
+      const marker = new maplibregl.Marker({ element: hostEl, anchor: "bottom" })
+        .setLngLat(toLngLat(spec))
+        .addTo(activeMap);
+      record.marker = marker;
+      this.hospitalMarkersById.set(id, record);
+
+      if (!spec.initialPhotoUrl && spec.allowWikiLookup) {
+        this.lookupWikipediaPhotoCached(spec.clinicName).then((thumbnailUrl) => {
+          if (!thumbnailUrl) return;
+          if (spec.sourceRecord) spec.sourceRecord.wikipediaPhotoUrl = thumbnailUrl;
+          record.selectPayload = { ...record.selectPayload, photoUrl: thumbnailUrl };
+          if (this.map !== activeMap || this.hospitalMarkersById.get(id) !== record) return;
+          if (hostEl.dataset) hostEl.dataset.photoUrl = thumbnailUrl;
+          if (this.activeCardHospital?.id === id) {
+            this.openHospitalCard({ ...this.activeCardHospital, photoUrl: thumbnailUrl });
+          }
+        });
+      }
+    }
+
+    this.hospitalMarkers = [...this.hospitalMarkersById.values()].map((r) => r.marker);
     this.syncHospitalMarkerHighlights();
   },
 

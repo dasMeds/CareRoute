@@ -99,10 +99,29 @@
   border: 1px solid var(--border-light) !important;
   overflow: hidden;
 }
+.maplibregl-marker {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+.hospital-marker-host,
+.user-marker-host {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.hospital-marker-host:hover,
+.hospital-marker-host.is-previewed,
+.hospital-marker-host.is-selected {
+  z-index: 12 !important;
+}
 .custom-hospital-pin {
   position: relative;
   background: transparent;
   border: none;
+  margin: 0;
   padding: 0 0 8px;
   cursor: pointer;
   display: flex;
@@ -119,6 +138,7 @@
   border-radius: 50%;
   padding: 4px;
   box-sizing: border-box;
+  transform-origin: 50% calc(100% + 8px);
   filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.28));
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), filter 0.18s ease;
 }
@@ -147,15 +167,11 @@
 .pin-teardrop--default {
   --pin-color: #64748b;
 }
-.custom-hospital-pin:hover,
-.custom-hospital-pin.is-previewed,
-.custom-hospital-pin.is-selected {
-  z-index: 12 !important;
-}
+.hospital-marker-host:hover .pin-teardrop,
 .custom-hospital-pin:hover .pin-teardrop,
 .custom-hospital-pin.is-previewed .pin-teardrop,
 .custom-hospital-pin.is-selected .pin-teardrop {
-  transform: translateY(-3px) scale(1.1);
+  transform: scale(1.1);
   filter: drop-shadow(0 6px 14px rgba(15, 23, 42, 0.36));
 }
 .pin-inner {
