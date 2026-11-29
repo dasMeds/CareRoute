@@ -746,7 +746,7 @@
   z-index: 4;
   top: 10px;
   left: 10px;
-  right: 92px;
+  right: 226px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -768,6 +768,49 @@
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
 }
 
+.map-top-actions {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-style-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(4px);
+}
+
+.map-style-btn {
+  min-height: 26px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--slate);
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.map-style-btn:hover {
+  color: var(--navy);
+}
+
+.map-style-btn.active {
+  background: var(--navy);
+  color: var(--white);
+}
+
 .map-recenter {
   position: absolute;
   z-index: 5;
@@ -782,6 +825,10 @@
   font-size: 12px;
   font-weight: 700;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+}
+
+.map-top-actions .map-recenter {
+  position: static;
 }
 
 .map-recenter:hover {
@@ -884,7 +931,37 @@
   padding: 10px 12px 12px;
   gap: 7px;
 }
+.page.mobile-layout .map-top-bar {
+  right: 196px;
+}
+.page.mobile-layout .map-top-actions {
+  gap: 4px;
+}
+.page.mobile-layout .map-style-btn {
+  padding: 4px 7px;
+  font-size: 10px;
+}
+.page.mobile-layout .map-top-actions .map-recenter {
+  padding: 5px 8px;
+  font-size: 11px;
+  min-height: 30px;
+}
 @media (max-width: 900px) {
+  .map-top-bar {
+    right: 196px;
+  }
+  .map-top-actions {
+    gap: 4px;
+  }
+  .map-style-btn {
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+  .map-top-actions .map-recenter {
+    padding: 5px 8px;
+    font-size: 11px;
+    min-height: 30px;
+  }
   .map-hospital-card {
     left: 10px;
     right: 10px;

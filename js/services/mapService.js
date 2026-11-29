@@ -8,6 +8,18 @@ const DEFAULT_TRAFFIC_API_KEY = "Td7NkxMVT7JOeJkDvMwLKPgnle0wtHrU";
 const OVERPASS_API_URL = "https://overpass-api.de/api/interpreter";
 const OVERPASS_RADIUS_METERS = 5000;
 const OVERPASS_CACHE_TTL_MS = 5 * 60 * 1000;
+const CARTO_POSITRON_URL = "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png";
+const ESRI_WORLD_IMAGERY_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const CARTO_VOYAGER_LABELS_URL = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png";
+
+function readInitialMapStyle() {
+  try {
+    const saved = typeof localStorage !== "undefined" ? localStorage.getItem("careroute.mapStyle") : "";
+    return saved === "satellite" ? "satellite" : "street";
+  } catch {
+    return "street";
+  }
+}
 
 const STARTING_POINTS = [
   { name: "PLV Maysan Campus", lat: 14.7113, lng: 120.9734 },
@@ -466,7 +478,7 @@ function applyTrafficRedirect(primary, alternative, autoReroute) {
 export const mapService = {
   startingPoints: STARTING_POINTS,
   mode: "auto",
-  mapStyle: "navigation",
+  mapStyle: readInitialMapStyle(),
   autoReroute: true,
   trafficEnabled: true,
   trafficApiKey: DEFAULT_TRAFFIC_API_KEY,
@@ -478,6 +490,7 @@ export const mapService = {
   markerListener: null,
   leafletLoader: null,
   leafletMap: null,
+  leafletBaseLayers: [],
   leafletHospitalLayer: null,
   leafletRouteLayers: [],
   overpassCache: new Map(),
@@ -751,6 +764,8 @@ export const mapService = {
     this.vehicleMarker = null;
     this.vehicleHeadingDeg = null;
     this.gpsAccuracyCircle = null;
+    this.leafletBaseLayers.forEach((layer) => layer.remove?.());
+    this.leafletBaseLayers = [];
     this.leafletHospitalLayer = null;
     this.leafletRouteLayers = [];
     this.activeCardHospital = null;
@@ -1338,21 +1353,115 @@ out center tags;`;
     return result;
   },
 
+  applyLeafletBaseLayer(activeMap = this.leafletMap) {
+    const L = window.L;
+    if (!L || !activeMap) return;
+
+    this.leafletBaseLayers.forEach((layer) => layer.remove?.());
+    this.leafletBaseLayers = [];
+
+    const normalizedStyle = this.mapStyle === "satellite" ? "satellite" : "street";
+    this.mapStyle = normalizedStyle;
+
+    let tileErrors = 0;
+    const attachTileErrorGuard = (layer) => {
+      layer.on?.("tileerror", () => {
+        if (this.leafletMap !== activeMap || !this.leafletBaseLayers.includes(layer)) return;
+        tileErrors += 1;
+        if (tileErrors >= 6) this.switchToOffline("Tiles unavailable");
+      });
+    };
+
+    if (normalizedStyle === "satellite") {
+      if (activeMap.createPane && !activeMap.getPane?.("satelliteLabelsPane")) {
+        const labelsPane = activeMap.createPane("satelliteLabelsPane");
+        if (labelsPane?.style) {
+          labelsPane.style.zIndex = "350";
+          labelsPane.style.pointerEvents = "none";
+        }
+      }
+
+      const imageryLayer = L.tileLayer(ESRI_WORLD_IMAGERY_URL, {
+        maxZoom: 19,
+        attribution: "Tiles &copy; Esri"
+      });
+      attachTileErrorGuard(imageryLayer);
+      imageryLayer.addTo(activeMap);
+
+      const labelOptions = {
+        subdomains: "abcd",
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap &copy; CARTO"
+      };
+      if (activeMap.getPane?.("satelliteLabelsPane")) {
+        labelOptions.pane = "satelliteLabelsPane";
+      }
+      const labelsLayer = L.tileLayer(CARTO_VOYAGER_LABELS_URL, labelOptions);
+      labelsLayer.addTo(activeMap);
+
+      this.leafletBaseLayers.push(imageryLayer, labelsLayer);
+    } else {
+      const streetLayer = L.tileLayer(CARTO_POSITRON_URL, {
+        subdomains: "abcd",
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap &copy; CARTO"
+      });
+      attachTileErrorGuard(streetLayer);
+      streetLayer.addTo(activeMap);
+      this.leafletBaseLayers.push(streetLayer);
+    }
+
+    this.syncMapStyleButtons();
+  },
+
+  syncMapStyleButtons(container = this.container) {
+    if (!container?.querySelectorAll) return;
+    const activeStyle = this.mapStyle === "satellite" ? "satellite" : "street";
+    container.querySelectorAll("[data-map-style]").forEach((btn) => {
+      const isMatch = btn.getAttribute("data-map-style") === activeStyle;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-pressed", String(isMatch));
+    });
+  },
+
+  setMapStyle(style) {
+    const nextStyle = style === "satellite" ? "satellite" : "street";
+    this.mapStyle = nextStyle;
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem("careroute.mapStyle", nextStyle);
+      }
+    } catch {}
+    if (this.leafletMap) {
+      this.applyLeafletBaseLayer(this.leafletMap);
+    } else {
+      this.syncMapStyleButtons();
+    }
+  },
+
   renderLeaflet(container, options = {}) {
     const L = window.L;
+    this.container = container;
     this.canvas = null;
     const mode = this.currentNavigation?.trafficMode;
     const trafficBadge = mode === "live" ? "Live Traffic" : mode === "estimated" ? "Traffic Estimate" : "Offline";
     const rerouteBanner = this.currentNavigation?.rerouted
       ? `<span class="reroute-pill">${escapeHTML(this.currentNavigation.rerouteReason)}</span>`
       : "";
+    const currentStyle = this.mapStyle === "satellite" ? "satellite" : "street";
 
     container.innerHTML = `<div class="leaflet-map" role="application" aria-label="Map"></div>
       <div class="map-top-bar">
         <span class="map-chip traffic-status">${trafficBadge}</span>
         ${rerouteBanner}
       </div>
-      <button type="button" class="map-recenter" aria-label="Re-center map">Re-center</button>
+      <div class="map-top-actions">
+        <div class="map-style-toggle" role="group" aria-label="Map layer style">
+          <button type="button" class="map-style-btn ${currentStyle === "street" ? "active" : ""}" data-map-style="street" aria-pressed="${currentStyle === "street"}">Street</button>
+          <button type="button" class="map-style-btn ${currentStyle === "satellite" ? "active" : ""}" data-map-style="satellite" aria-pressed="${currentStyle === "satellite"}">Satellite</button>
+        </div>
+        <button type="button" class="map-recenter" aria-label="Re-center map">Re-center</button>
+      </div>
       <div class="map-hospital-card" role="region" aria-label="Hospital details" hidden></div>`;
 
     const cardElement = container.querySelector(".map-hospital-card");
@@ -1360,12 +1469,19 @@ out center tags;`;
       L.DomEvent?.disableClickPropagation?.(cardElement);
       L.DomEvent?.disableScrollPropagation?.(cardElement);
     }
+    const topActions = container.querySelector(".map-top-actions");
+    if (topActions) {
+      L.DomEvent?.disableClickPropagation?.(topActions);
+    }
 
     const mapElement = container.querySelector(".leaflet-map");
     const initial = this.liveGpsPosition || options.start || this.currentNavigation?.start || { lat: 14.7011, lng: 120.983 };
     this.leafletMap = L.map(mapElement, { scrollWheelZoom: true, zoomControl: false }).setView([initial.lat, initial.lng], 13);
     L.control.zoom({ position: "bottomleft" }).addTo(this.leafletMap);
     container.querySelector(".map-recenter").addEventListener("click", () => this.recenter());
+    container.querySelectorAll("[data-map-style]").forEach((btn) => {
+      btn.addEventListener("click", () => this.setMapStyle(btn.getAttribute("data-map-style")));
+    });
 
     const activeMap = this.leafletMap;
     this.vehicleMarker = null;
@@ -1380,23 +1496,7 @@ out center tags;`;
     activeMap.on("zoomend", syncZoomLabels);
     activeMap.on("click", () => this.closeHospitalCard());
 
-    let tileErrors = 0;
-    const tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OSM"
-    });
-
-    tiles.on("tileerror", () => {
-      if (this.leafletMap !== activeMap) return;
-      tileErrors += 1;
-      if (tileErrors >= 4) this.switchToOffline("Tiles unavailable");
-    });
-
-    tiles.addTo(activeMap);
-    const tilePane = activeMap.getPane("tilePane");
-    if (tilePane) {
-      tilePane.style.filter = "grayscale(0.88) contrast(0.92) brightness(1.06)";
-    }
+    this.applyLeafletBaseLayer(activeMap);
 
     this.leafletHospitalLayer = L.layerGroup().addTo(activeMap);
     this.leafletRouteLayers = [];
