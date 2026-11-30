@@ -1,4 +1,4 @@
-import { icon } from "../../assets/icons.js";
+import { icon, mobileIcon } from "../../assets/icons.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
 
@@ -34,7 +34,7 @@ function capacityView(app) {
   };
   return `
     <div class="grid-2">
-      <div class="panel">
+      <div class="panel one-tap-controls">
         <div class="panel-header"><h2>One-tap facility controls</h2></div>
         <div class="panel-body">
           <div class="field"><label for="adminHospital">Select facility</label><select id="adminHospital">${hospitals.map((hospital) => `<option value="${hospital.id}">${securityService.sanitize(hospital.name)}</option>`).join("")}</select></div>
@@ -192,7 +192,7 @@ function bindCapacity(app) {
     host.innerHTML = `
       <div class="capacity-control">
         <div class="field"><label for="quickStatus">Facility status</label><select id="quickStatus"><option ${hospital.status === "Available" ? "selected" : ""}>Available</option><option ${hospital.status === "Moderate" ? "selected" : ""}>Moderate</option><option ${hospital.status === "Full / Diverting" ? "selected" : ""}>Full / Diverting</option></select></div>
-        <div class="bed-counter"><div><strong>Available ER beds</strong><small>of ${hospital.total} listed beds</small></div><div class="bed-counter-actions"><button type="button" class="secondary-button" data-bed-change="-1" aria-label="Decrease available beds">−</button><strong>${hospital.available}</strong><button type="button" class="secondary-button" data-bed-change="1" aria-label="Increase available beds">+</button></div></div>
+        <div class="bed-counter"><div><strong>Available ER beds</strong><small>of ${hospital.total} listed beds</small></div><div class="bed-counter-actions"><button type="button" class="secondary-button" data-bed-change="-1" aria-label="Decrease available beds"><span class="bed-counter-symbol">−</span><span class="bed-counter-mobile-icon">${mobileIcon("minus", 18)}</span></button><strong>${hospital.available}</strong><button type="button" class="secondary-button" data-bed-change="1" aria-label="Increase available beds"><span class="bed-counter-symbol">+</span><span class="bed-counter-mobile-icon">${mobileIcon("plus", 18)}</span></button></div></div>
         <h3 class="chart-heading">Specialty availability</h3>
         <div class="specialty-switches">${hospital.specialties.map((specialty) => `<label><input type="checkbox" data-specialty="${securityService.sanitize(specialty)}" ${hospital.specialtyAvailability?.[specialty] !== false ? "checked" : ""}><span>${securityService.sanitize(specialty)}</span></label>`).join("")}</div>
         <small>Last updated ${new Date(hospital.lastUpdated).toLocaleString()}</small>

@@ -36,7 +36,10 @@
             <button id="mobileView" type="button">Mobile Frame</button>
             <button id="desktopView" type="button" class="active">Desktop View</button>
           </div>
-          <button id="auditButton" class="icon-button" type="button" title="Compliance and audit">Audit</button>
+          <button id="auditButton" class="icon-button" type="button" title="Compliance and audit" aria-label="Compliance and audit">
+            <span class="desktop-audit-label">Audit</span>
+            <span class="mobile-audit-icon" data-mobile-icon="clipboard-check" data-icon-size="18"></span>
+          </button>
           <button id="resetButton" class="icon-button" type="button" title="Reset demo data">Reset Demo Data</button>
           <button id="signOutButton" class="icon-button hidden" type="button">Sign Out / Switch Account</button>
           <button id="mobileAccountButton" class="mobile-account-button" type="button" aria-label="Account options" aria-haspopup="true" aria-expanded="false">
@@ -50,11 +53,13 @@
           </button>
           <button type="button" data-mobile-account-action="sign-out">
             <span data-mobile-icon="log-out" data-icon-size="18"></span>
-            <span>Sign out</span>
+            <span data-mobile-account-label-default>Sign out</span>
+            <span data-mobile-admin-account-label>Sign Out / Switch Account</span>
           </button>
           <button type="button" data-mobile-account-action="reset">
             <span data-mobile-icon="rotate-ccw" data-icon-size="18"></span>
-            <span>Reset demo</span>
+            <span data-mobile-account-label-default>Reset demo</span>
+            <span data-mobile-admin-account-label>Reset Demo Data</span>
           </button>
         </div>
       </header>
