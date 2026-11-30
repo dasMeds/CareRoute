@@ -38,8 +38,6 @@ class CareRouteApp {
     document.querySelector("#brandButton").addEventListener("click", () => this.renderAuth());
     document.querySelector("#resetButton").addEventListener("click", () => this.resetDemoData());
     document.querySelector("#auditButton").addEventListener("click", () => this.openAuditDrawer());
-    document.querySelector("#mobileView").addEventListener("click", () => this.setViewport("mobile"));
-    document.querySelector("#desktopView").addEventListener("click", () => this.setViewport("desktop"));
     document.querySelector("#signOutButton").addEventListener("click", () => this.signOut());
     this.mobileAccountButton.addEventListener("click", () => {
       this.setMobileAccountMenuOpen(this.mobileAccountPopover.hidden);
@@ -73,21 +71,6 @@ class CareRouteApp {
         this.restoreSession();
       } else if (event.key?.startsWith("careroute.")) {
         window.dispatchEvent(new CustomEvent("careroute:data", { detail: { key: event.key } }));
-      }
-    });
-  }
-
-  setViewport(view) {
-    this.viewport = view;
-    document.querySelector("#mobileView").classList.toggle("active", view === "mobile");
-    document.querySelector("#desktopView").classList.toggle("active", view === "desktop");
-    document.querySelector("#mainContent .page")?.classList.toggle("mobile-layout", view === "mobile");
-    requestAnimationFrame(() => {
-      if (mapService.map) {
-        mapService.map.resize();
-        mapService.recenter();
-      } else if (mapService.canvas) {
-        mapService.drawCanvas();
       }
     });
   }
@@ -188,9 +171,6 @@ class CareRouteApp {
       this.moveMobileAccountControls(document.querySelector(".topbar-controls"));
       initAdmin(this);
     }
-    if (this.viewport === "mobile") {
-      this.setViewport("mobile");
-    }
   }
 
   openModal(html) {
@@ -231,8 +211,7 @@ class CareRouteApp {
     }
     region.innerHTML = "";
     const isMobile = Boolean(
-      (typeof window !== "undefined" && window.matchMedia?.("(max-width: 1023px)").matches) ||
-      this.viewport === "mobile"
+      typeof window !== "undefined" && window.matchMedia?.("(max-width: 1023px)").matches
     );
     const duration = Number.isFinite(options.duration) ? options.duration : (isMobile ? 2600 : 3800);
     const toast = document.createElement("button");

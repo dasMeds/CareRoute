@@ -1968,10 +1968,7 @@ out center tags;`;
     const bounds = new maplibregl.LngLatBounds();
     points.forEach((pt) => bounds.extend(toLngLat(pt)));
 
-    const isMobile = Boolean(
-      this.container?.closest?.(".mobile-layout") ||
-      (typeof window !== "undefined" && window.innerWidth <= 900)
-    );
+    const isMobile = typeof window !== "undefined" && window.innerWidth <= 900;
     const padding = isMobile
       ? { top: 58, bottom: 72, left: 36, right: 36 }
       : { top: 72, bottom: 72, left: 68, right: 88 };

@@ -157,6 +157,9 @@ export function initPatient(app) {
     routePanelHandle.setAttribute("aria-expanded", String(!collapsed));
     routePanelHandle.setAttribute("aria-label", `Drag to ${collapsed ? "expand" : "collapse"} route panel`);
     document.querySelector("[data-mobile-sheet-toggle]")?.setAttribute("aria-expanded", String(!collapsed));
+    const bannerExpandButton = mobileBanner?.querySelector("[data-patient-sheet-expand]");
+    bannerExpandButton?.setAttribute("aria-expanded", String(!collapsed));
+    bannerExpandButton?.setAttribute("aria-label", `${collapsed ? "Show" : "Hide"} facilities and route`);
   };
   attachMobileSheetDrag(routePanelHandle, routePanel, (offsetY, threshold) => {
     if (offsetY > threshold) setRoutePanelCollapsed(true);
@@ -537,7 +540,9 @@ export function initPatient(app) {
     setRoutePanelCollapsed(false);
   });
   mobileBanner?.addEventListener("click", (event) => {
-    if (event.target.closest("[data-patient-sheet-expand]")) setRoutePanelCollapsed(false);
+    if (event.target.closest("[data-patient-sheet-expand]")) {
+      setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed"));
+    }
   });
   navRecenterPill?.addEventListener("click", () => {
     mapService.recenterChaseCamera();

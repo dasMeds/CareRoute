@@ -1210,7 +1210,6 @@
 .traffic-status { max-width: 180px; }
 .session-row > div { min-width: 0; flex: 1 1 auto; }
 .session-row > .status-badge { max-width: 46%; white-space: normal; text-align: center; line-height: 1.2; }
-.mobile-layout .map-container { height: 340px; min-height: 340px; }
 @media (max-width: 900px) {
   .auth-intro { padding: 18px 14px 0; }
   .auth-intro h1 { font-size: 24px; }
@@ -1537,80 +1536,6 @@
 .navigation-summary .metric strong {
   font-size: 15px;
   white-space: nowrap;
-}
-.page.mobile-layout .dispatch-toolbar {
-  gap: 8px;
-}
-.page.mobile-layout .dispatch-toolbar button,
-.page.mobile-layout .dispatch-toolbar .status-badge {
-  flex: 1 1 auto;
-  text-align: center;
-  justify-content: center;
-  border-radius: 999px;
-}
-.page.mobile-layout .navigation-controls {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.page.mobile-layout .navigation-controls button:first-child {
-  grid-column: 1 / -1;
-  min-height: 44px;
-  border-radius: 999px;
-  font-size: 14px;
-}
-.page.mobile-layout .navigation-controls button:not(:first-child) {
-  min-height: 38px;
-  border-radius: 999px;
-}
-.page.mobile-layout .route-option,
-.page.mobile-layout .current-instruction {
-  border-radius: 14px;
-}
-.page.mobile-layout .directions-list {
-  max-height: 220px;
-}
-.page.mobile-layout .hospital-list {
-  max-height: none;
-}
-.page.mobile-layout .map-hospital-card {
-  left: 10px;
-  right: 10px;
-  bottom: 28px;
-  width: auto;
-  max-height: calc(100% - 74px);
-  border-radius: 14px;
-  transform-origin: bottom center;
-}
-.page.mobile-layout .map-hospital-card.is-expanded { max-height: calc(100% - 34px); }
-.page.mobile-layout .map-card-handle,
-.page.mobile-layout .route-panel-handle { display: grid; }
-.page.mobile-layout .route-panel {
-  max-height: 1200px;
-  transition: max-height 0.32s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.page.mobile-layout .route-panel.is-collapsed { max-height: 44px; overflow: hidden; }
-.page.mobile-layout .map-card-banner {
-  height: 86px;
-}
-.page.mobile-layout .map-card-body {
-  padding: 10px 12px 12px;
-  gap: 7px;
-}
-.page.mobile-layout .map-top-bar {
-  right: 196px;
-}
-.page.mobile-layout .map-top-actions {
-  gap: 4px;
-}
-.page.mobile-layout .map-style-btn {
-  padding: 4px 7px;
-  font-size: 10px;
-}
-.page.mobile-layout .map-top-actions .map-recenter {
-  padding: 5px 8px;
-  font-size: 11px;
-  min-height: 30px;
 }
 @media (max-width: 900px) {
   .map-top-bar {

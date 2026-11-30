@@ -367,7 +367,9 @@ export function initRescue(app) {
     panel.querySelector("#directionsList")?.scrollIntoView({ block: "start", behavior: "smooth" });
   });
   mobileBanner.addEventListener("click", (event) => {
-    if (event.target.closest("[data-sheet-expand]")) setRoutePanelCollapsed(false);
+    if (event.target.closest("[data-sheet-expand]")) {
+      setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed"));
+    }
   });
   const navRecenterPill = document.querySelector("#navRecenterPill");
   const syncRecenterPill = (isNavigating, isFollowingUser) => {
