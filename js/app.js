@@ -102,6 +102,7 @@ class CareRouteApp {
     this.setMobileAccountMenuOpen(false);
     this.moveMobileAccountControls(document.querySelector(".topbar-controls"));
     document.body.classList.remove("map-experience-active");
+    document.body.classList.add("auth-experience-active");
     document.querySelector("#signOutButton").classList.add("hidden");
     document.querySelector("#sessionLabel").classList.add("hidden");
     document.querySelector("#auditButton").classList.add("hidden");
@@ -160,6 +161,7 @@ class CareRouteApp {
     }
     storageService.set(storageService.keys.session, securityService.touchSession(session));
     this.currentRole = role;
+    document.body.classList.remove("auth-experience-active");
     document.body.classList.toggle("map-experience-active", role === "patient" || role === "rescue");
     const mode = storageService.get(storageService.keys.mapMode, "auto");
     mapService.setMode(mode);
