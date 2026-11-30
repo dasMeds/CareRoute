@@ -2,7 +2,7 @@ import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
-import { VoiceNavigator } from "../services/voiceService.js";
+import { VoiceNavigator, isArriveStep, resolveStepIndexByProgress } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
@@ -442,9 +442,8 @@ export function initRescue(app) {
 
   function syncProgress() {
     const progress = mapService.currentNavigation?.progress || 0;
-    const stepsCount = Math.max(1, routeResult.primary.steps.length);
     const previousStepIndex = stepIndex;
-    stepIndex = Math.min(stepsCount - 1, Math.floor(progress * stepsCount));
+    stepIndex = resolveStepIndexByProgress(routeResult.primary.steps, routeResult.primary.distanceKm, progress);
     document.querySelectorAll("[data-direction-step]").forEach((item, index) => item.classList.toggle("current-step", index === stepIndex));
     const direction = routeResult.primary.steps[stepIndex];
     const instruction = document.querySelector("#currentInstruction");
@@ -463,7 +462,7 @@ export function initRescue(app) {
       }
       securityService.audit("TRANSPORT_HANDOVER", "rescue", `${destination.name} reached`);
       renderPanel();
-    } else if (stepIndex !== previousStepIndex && stepIndex !== lastSpokenStepIndex) {
+    } else if (stepIndex !== previousStepIndex && stepIndex !== lastSpokenStepIndex && direction && !isArriveStep(direction)) {
       lastSpokenStepIndex = stepIndex;
       voiceNavigator.announceStep(direction);
     }
@@ -492,8 +491,7 @@ export function initRescue(app) {
     const increment = 1 / 28;
     if (prior === 0) mapService.updateProgress(0.005);
     const activeProgress = mapService.currentNavigation?.progress || 0;
-    const stepsCount = Math.max(1, routeResult.primary.steps.length);
-    stepIndex = Math.min(stepsCount - 1, Math.floor(activeProgress * stepsCount));
+    stepIndex = resolveStepIndexByProgress(routeResult.primary.steps, routeResult.primary.distanceKm, activeProgress);
     lastSpokenStepIndex = stepIndex;
     const remainingEta = Math.max(1, Math.ceil(routeResult.primary.eta * (1 - activeProgress)));
     if (document.querySelector("#rescueStart")?.value === "gps") {

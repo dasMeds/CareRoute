@@ -20,6 +20,47 @@ export function isSpeechRecognitionSupported() {
   return Boolean(getSpeechRecognitionCtor());
 }
 
+export function isArriveStep(step) {
+  if (!step || typeof step !== "object") return false;
+  const maneuver = String(step.maneuver || "").toLowerCase();
+  const type = String(step.maneuverType || "").toLowerCase();
+  return type === "arrive" || maneuver === "arrive" || maneuver.startsWith("arrive-");
+}
+
+export function resolveStepIndexByProgress(steps, totalDistanceKm, progress) {
+  if (!Array.isArray(steps) || !steps.length) return 0;
+  const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+  const lastIndex = steps.length - 1;
+
+  let lastDrivingIndex = lastIndex;
+  while (lastDrivingIndex > 0 && isArriveStep(steps[lastDrivingIndex])) {
+    lastDrivingIndex -= 1;
+  }
+
+  const sumStepKm = steps.reduce((sum, step) => sum + Math.max(0, Number(step?.distanceKm) || 0), 0);
+  const totalKm = Math.max(Number(totalDistanceKm) || 0, sumStepKm);
+  const traveledKm = clamped * totalKm;
+  const remainingKm = Math.max(0, totalKm - traveledKm);
+
+  if (clamped >= 1 || (totalKm > 0 && remainingKm <= 0.03)) {
+    return lastIndex;
+  }
+
+  if (sumStepKm <= 0) {
+    return Math.min(lastDrivingIndex, Math.floor(clamped * (lastDrivingIndex + 1)));
+  }
+
+  let accumKm = 0;
+  for (let i = 0; i <= lastDrivingIndex; i += 1) {
+    accumKm += Math.max(0, Number(steps[i]?.distanceKm) || 0);
+    if (traveledKm < accumKm || i === lastDrivingIndex) {
+      return i;
+    }
+  }
+
+  return lastDrivingIndex;
+}
+
 export function detectVoiceFilter(transcript) {
   const normalized = String(transcript || "").trim().toLowerCase();
   if (!normalized) return null;

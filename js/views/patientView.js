@@ -2,7 +2,7 @@ import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
-import { createVoiceSearchController, VoiceNavigator } from "../services/voiceService.js";
+import { createVoiceSearchController, VoiceNavigator, isArriveStep, resolveStepIndexByProgress } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
@@ -359,9 +359,8 @@ export function initPatient(app) {
     if (!routeResult) return;
     const progress = mapService.currentNavigation?.progress || 0;
     const steps = routeResult.primary.steps || [];
-    const stepsCount = Math.max(1, steps.length);
     const previousStepIndex = stepIndex;
-    stepIndex = Math.min(stepsCount - 1, Math.floor(progress * stepsCount));
+    stepIndex = resolveStepIndexByProgress(steps, routeResult.primary.distanceKm, progress);
     const direction = steps[stepIndex];
 
     if (progress >= 1) {
@@ -377,7 +376,7 @@ export function initPatient(app) {
       return;
     }
 
-    if (stepIndex !== previousStepIndex && stepIndex !== lastSpokenStepIndex && direction) {
+    if (stepIndex !== previousStepIndex && stepIndex !== lastSpokenStepIndex && direction && !isArriveStep(direction)) {
       lastSpokenStepIndex = stepIndex;
       voiceNavigator.announceStep(direction);
     }
@@ -411,7 +410,7 @@ export function initPatient(app) {
     if (prior === 0) mapService.updateProgress(0.005);
     const activeProgress = mapService.currentNavigation?.progress || 0;
     const steps = routeResult.primary.steps || [];
-    stepIndex = Math.min(Math.max(0, steps.length - 1), Math.floor(activeProgress * Math.max(1, steps.length)));
+    stepIndex = resolveStepIndexByProgress(steps, routeResult.primary.distanceKm, activeProgress);
     lastSpokenStepIndex = stepIndex;
     const remainingEta = Math.max(1, Math.ceil(routeResult.primary.eta * (1 - activeProgress)));
     if (document.querySelector("#patientStart")?.value === "gps") {
