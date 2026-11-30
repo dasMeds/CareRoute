@@ -1,4 +1,4 @@
-import { icon } from "../../assets/icons.js";
+import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
@@ -59,6 +59,8 @@ export function renderRescue() {
         <button type="button" id="trafficToggle" class="secondary-button">Traffic Overlay: On</button>
         <span id="trafficStatus" class="status-badge moderate">Offline Estimate</span>
       </div>
+      <div class="mobile-account-anchor" aria-label="Account options"></div>
+      <div class="mobile-navigation-banner" id="mobileNavigationBanner" aria-live="polite" aria-hidden="true"></div>
       <div class="map-layout" style="margin-top:12px">
         <section>
           <div id="rescueMap" class="map-container"></div>
@@ -66,8 +68,26 @@ export function renderRescue() {
         </section>
         <aside class="panel route-panel">
           <button type="button" class="route-panel-handle" aria-label="Drag down to collapse route panel" aria-expanded="true"></button>
-          <div class="panel-header"><h2>Route & diversion</h2></div><div class="panel-body" id="rescueRoutePanel"></div>
+          <div class="panel-header"><h2>Route & diversion</h2></div>
+          <div class="mobile-sheet-summary is-hidden" id="mobileRouteSummary">
+            <div class="mobile-route-metrics">
+              <div><small>ARRIVAL</small><strong data-route-arrival>—</strong></div>
+              <div><small>MINUTES</small><strong data-route-minutes>—</strong></div>
+              <div><small>DISTANCE</small><strong data-route-distance>—</strong></div>
+            </div>
+            <div class="mobile-route-actions">
+              <button type="button" class="primary-button" id="mobileRouteToggle"><span data-route-toggle-icon>${mobileIcon("navigation", 18)}</span><span data-route-toggle-label>Start Route</span></button>
+              <button type="button" class="secondary-button" id="mobileStepsToggle">${mobileIcon("route", 18)}<span>Steps</span></button>
+            </div>
+            <button type="button" class="mobile-advanced-button" data-open-advanced>${mobileIcon("shield", 16)} Pre-arrival triage</button>
+          </div>
+          <div class="panel-body" id="rescueRoutePanel"></div>
         </aside>
+      </div>
+      <div class="mobile-map-controls" role="group" aria-label="Map controls">
+        <button type="button" class="mobile-map-control" data-mobile-map-gps aria-label="Re-center on GPS location" title="Re-center GPS">${mobileIcon("locate-fixed", 20)}</button>
+        <button type="button" class="mobile-map-control ${mapService.mapStyle === "satellite" ? "is-active" : ""}" data-mobile-map-layer aria-label="Switch map layer" aria-pressed="${mapService.mapStyle === "satellite"}" title="Map layer">${mobileIcon("layers", 20)}</button>
+        <button type="button" class="mobile-map-control" data-mobile-sheet-toggle aria-label="Open route overview" aria-expanded="false" title="Route overview">${mobileIcon("route", 20)}</button>
       </div>
     </section>
   `;
@@ -83,20 +103,31 @@ export function initRescue(app) {
   let activeTriageId = null;
   let lastTransportWriteAt = 0;
   let routeRequest = 0;
+  let mobileBannerMarkup = "";
   const map = document.querySelector("#rescueMap");
   const panel = document.querySelector("#rescueRoutePanel");
   const summary = document.querySelector("#navigationSummary");
+  const mobileBanner = document.querySelector("#mobileNavigationBanner");
+  const mobileRouteSummary = document.querySelector("#mobileRouteSummary");
   const routePanel = document.querySelector(".route-panel");
+  const page = routePanel.closest(".page");
   const routePanelHandle = routePanel.querySelector(".route-panel-handle");
   const setRoutePanelCollapsed = (collapsed) => {
     routePanel.classList.toggle("is-collapsed", collapsed);
+    routePanel.classList.toggle("is-expanded", !collapsed);
+    page.classList.toggle("is-sheet-expanded", !collapsed);
     routePanelHandle.setAttribute("aria-expanded", String(!collapsed));
     routePanelHandle.setAttribute("aria-label", `Drag to ${collapsed ? "expand" : "collapse"} route panel`);
+    document.querySelector("[data-mobile-sheet-toggle]")?.setAttribute("aria-expanded", String(!collapsed));
+    const bannerExpandButton = mobileBanner.querySelector("[data-sheet-expand]");
+    bannerExpandButton?.setAttribute("aria-expanded", String(!collapsed));
+    bannerExpandButton?.setAttribute("aria-label", `${collapsed ? "Show" : "Hide"} route steps`);
   };
   attachMobileSheetDrag(routePanelHandle, routePanel, (offsetY, threshold) => {
     if (offsetY > threshold) setRoutePanelCollapsed(true);
     else if (offsetY < -threshold) setRoutePanelCollapsed(false);
   }, () => setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed")));
+  if (window.matchMedia("(max-width: 1023px)").matches) setRoutePanelCollapsed(true);
   setSelectDropdownValue(document.querySelector("#rescueStart"), "0");
   const storedTransport = storageService.getTransport();
   if (storedTransport?.hospitalId === destination.id) {
@@ -211,9 +242,59 @@ export function initRescue(app) {
     renderNavigationSummary();
   }
 
+  function renderMobileNavigationBanner() {
+    if (!routeResult?.primary?.steps?.length) {
+      mobileBanner.classList.remove("is-visible");
+      mobileBanner.setAttribute("aria-hidden", "true");
+      if (mobileBannerMarkup) mobileBanner.innerHTML = "";
+      mobileBannerMarkup = "";
+      return;
+    }
+    const currentStep = routeResult.primary.steps[Math.min(stepIndex, routeResult.primary.steps.length - 1)];
+    const previewSteps = routeResult.primary.steps.slice(stepIndex + 1, stepIndex + 4);
+    const markup = `
+      <div class="mobile-next-step-main">
+        <span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(currentStep)}</span>
+        <div class="mobile-next-step-copy">
+          <small>NEXT STEP · ${currentStep.distanceKm.toFixed(1)} km</small>
+          <strong>${securityService.sanitize(currentStep.instruction || "Continue to destination")}</strong>
+          <span>${securityService.sanitize(currentStep.road || "Local road")}</span>
+        </div>
+        <button type="button" class="mobile-navigation-expand" data-sheet-expand aria-label="Show route steps" aria-expanded="${!routePanel.classList.contains("is-collapsed")}">${mobileIcon("chevron-up", 18)}</button>
+      </div>
+      <div class="mobile-maneuver-preview" aria-label="Upcoming route steps">
+        ${previewSteps.map((step) => `<span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(step)}</span>`).join("")}
+      </div>`;
+    if (markup !== mobileBannerMarkup) mobileBanner.innerHTML = markup;
+    mobileBannerMarkup = markup;
+    mobileBanner.classList.add("is-visible");
+    mobileBanner.setAttribute("aria-hidden", "false");
+  }
+
+  function renderMobileRouteSummary() {
+    if (!routeResult?.primary) {
+      mobileRouteSummary.classList.add("is-hidden");
+      return;
+    }
+    const progress = mapService.currentNavigation?.progress || 0;
+    const remainingMinutes = Math.max(0, Math.ceil(routeResult.primary.eta * (1 - progress)));
+    const remainingDistance = Math.max(0, routeResult.primary.distanceKm * (1 - progress));
+    const arrival = new Date(Date.now() + remainingMinutes * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    mobileRouteSummary.querySelector("[data-route-arrival]").textContent = arrival;
+    mobileRouteSummary.querySelector("[data-route-minutes]").textContent = `${remainingMinutes} min`;
+    mobileRouteSummary.querySelector("[data-route-distance]").textContent = `${remainingDistance.toFixed(1)} km`;
+    const toggle = mobileRouteSummary.querySelector("#mobileRouteToggle");
+    const actionLabel = navigationState === "running" ? "End Route" : "Start Route";
+    toggle.querySelector("[data-route-toggle-label]").textContent = actionLabel;
+    toggle.setAttribute("aria-label", `${actionLabel} to ${destination.name}`);
+    mobileRouteSummary.classList.remove("is-hidden");
+  }
+
   function renderNavigationSummary() {
     if (!routeResult) {
       summary.innerHTML = `<div class="panel-body">Choose a destination to preview a route and begin navigation.</div>`;
+      renderMobileNavigationBanner();
+      renderMobileRouteSummary();
       return;
     }
     const progress = mapService.currentNavigation?.progress || 0;
@@ -237,7 +318,32 @@ export function initRescue(app) {
           return `<div class="transport-step ${index <= currentIndex ? "active" : ""}">${status}</div>`;
         }).join("")}</div>
       </div>`;
+    renderMobileNavigationBanner();
+    renderMobileRouteSummary();
   }
+
+  document.querySelector("#mobileRouteToggle").addEventListener("click", () => {
+    if (navigationState === "running") resetNavigation();
+    else toggleNavigation();
+  });
+  document.querySelector("#mobileStepsToggle").addEventListener("click", () => {
+    setRoutePanelCollapsed(false);
+    panel.querySelector("#directionsList")?.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  mobileBanner.addEventListener("click", (event) => {
+    if (event.target.closest("[data-sheet-expand]")) setRoutePanelCollapsed(false);
+  });
+  document.querySelector("[data-mobile-map-gps]").addEventListener("click", acquireGps);
+  document.querySelector("[data-mobile-map-layer]").addEventListener("click", (event) => {
+    const nextStyle = mapService.mapStyle === "satellite" ? "street" : "satellite";
+    mapService.setMapStyle(nextStyle);
+    event.currentTarget.setAttribute("aria-label", `Switch map layer, currently ${nextStyle}`);
+    event.currentTarget.setAttribute("aria-pressed", String(nextStyle === "satellite"));
+    event.currentTarget.classList.toggle("is-active", nextStyle === "satellite");
+  });
+  document.querySelector("[data-mobile-sheet-toggle]").addEventListener("click", () => {
+    setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed"));
+  });
 
   async function renderRoute(options = {}) {
     const request = ++routeRequest;
@@ -300,6 +406,7 @@ export function initRescue(app) {
       return;
     }
     navigationState = "running";
+    if (window.matchMedia("(max-width: 1023px)").matches) setRoutePanelCollapsed(true);
     if ((mapService.currentNavigation?.progress || 0) >= 1) mapService.updateProgress(0);
     setTransportStatus(transportStatuses[1]);
     securityService.audit("NAVIGATION_STARTED", "rescue", `${destination.name}, ${routeResult.primary.distanceKm} km`);
@@ -368,11 +475,11 @@ export function initRescue(app) {
     event.currentTarget.textContent = `Traffic Overlay: ${mapService.trafficEnabled ? "On" : "Off"}`;
     renderRoute();
   });
-  document.querySelector("[data-open-advanced]").addEventListener("click", () =>
+  document.querySelectorAll("[data-open-advanced]").forEach((button) => button.addEventListener("click", () =>
     openAdvanced(app, destination, routeResult?.primary.eta, (entry) => {
       activeTriageId = entry.id;
       setTransportStatus("En Route", true);
-    }));
+    })));
   map.addEventListener("hospital:select", (event) => {
     const localMatch = storageService.getHospitals().find((item) => item.id === event.detail.id);
     const hospital = localMatch ? { ...localMatch, photoUrl: event.detail.photoUrl || localMatch.photoUrl } : event.detail;

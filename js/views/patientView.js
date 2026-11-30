@@ -1,4 +1,4 @@
-import { icon } from "../../assets/icons.js";
+import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
@@ -27,7 +27,18 @@ export function renderPatient() {
         <button type="button" class="secondary-button" data-open-triage>${icon("shield", 16)} Basic patient triage</button>
       </div>
       <div class="filter-bar" aria-label="Facility filters">
-        <input id="patientSearch" type="search" placeholder="Search facility, address, or specialty" aria-label="Search facilities">
+        <div class="mobile-search-row">
+          <span class="mobile-search-icon">${mobileIcon("search", 18)}</span>
+          <input id="patientSearch" type="search" placeholder="Search facility, address, or specialty" aria-label="Search facilities">
+          <button type="button" class="mobile-search-clear" aria-label="Clear facility search" hidden>${mobileIcon("x", 16)}</button>
+          <button type="button" class="mobile-triage-button" data-open-triage>${mobileIcon("shield", 18)}<span>Triage</span></button>
+        </div>
+        <div class="mobile-filter-pills" role="group" aria-label="Quick facility filters">
+          <button type="button" class="mobile-filter-pill is-active" data-quick-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="mobile-filter-pill" data-quick-filter="hospital" aria-pressed="false">Hospital</button>
+          <button type="button" class="mobile-filter-pill" data-quick-filter="trauma" aria-pressed="false">ER / Trauma</button>
+          <button type="button" class="mobile-filter-pill" data-quick-filter="clinic" aria-pressed="false">Clinic</button>
+        </div>
         <div class="filter-select"><select id="patientCategory" aria-label="Filter by category"><option value="">All categories</option><option>Hospital</option><option>Clinic / Lying-in</option><option>Health Center</option></select></div>
         <div class="filter-select"><select id="patientSpecialty" aria-label="Filter by specialty"><option value="">All specialties</option>${specialties.map((specialty) => `<option>${securityService.sanitize(specialty)}</option>`).join("")}</select></div>
         <div class="filter-select"><select id="patientStatus" aria-label="Filter by availability"><option value="">All availability</option><option>Available</option><option>Moderate</option><option>Full / Diverting</option></select></div>
@@ -50,6 +61,11 @@ export function renderPatient() {
           <div id="patientHospitalList" class="panel-body hospital-list"></div>
         </aside>
       </div>
+      <div class="mobile-map-controls" role="group" aria-label="Map controls">
+        <button type="button" class="mobile-map-control" data-mobile-map-gps aria-label="Re-center on GPS location" title="Re-center GPS">${mobileIcon("locate-fixed", 20)}</button>
+        <button type="button" class="mobile-map-control ${mapService.mapStyle === "satellite" ? "is-active" : ""}" data-mobile-map-layer aria-label="Switch map layer" aria-pressed="${mapService.mapStyle === "satellite"}" title="Map layer">${mobileIcon("layers", 20)}</button>
+        <button type="button" class="mobile-map-control" data-mobile-sheet-toggle aria-label="Open facility overview" aria-expanded="false" title="Route overview">${mobileIcon("route", 20)}</button>
+      </div>
     </section>
   `;
 }
@@ -64,16 +80,21 @@ export function initPatient(app) {
   const map = document.querySelector("#patientMap");
   const routePreview = document.querySelector("#patientRoutePreview");
   const routePanel = document.querySelector(".route-panel");
+  const page = routePanel.closest(".page");
   const routePanelHandle = routePanel.querySelector(".route-panel-handle");
   const setRoutePanelCollapsed = (collapsed) => {
     routePanel.classList.toggle("is-collapsed", collapsed);
+    routePanel.classList.toggle("is-expanded", !collapsed);
+    page.classList.toggle("is-sheet-expanded", !collapsed);
     routePanelHandle.setAttribute("aria-expanded", String(!collapsed));
     routePanelHandle.setAttribute("aria-label", `Drag to ${collapsed ? "expand" : "collapse"} route panel`);
+    document.querySelector("[data-mobile-sheet-toggle]")?.setAttribute("aria-expanded", String(!collapsed));
   };
   attachMobileSheetDrag(routePanelHandle, routePanel, (offsetY, threshold) => {
     if (offsetY > threshold) setRoutePanelCollapsed(true);
     else if (offsetY < -threshold) setRoutePanelCollapsed(false);
   }, () => setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed")));
+  if (window.matchMedia("(max-width: 1023px)").matches) setRoutePanelCollapsed(true);
   setSelectDropdownValue(document.querySelector("#patientStart"), "0");
 
   function getRoute(hospital) {
@@ -182,6 +203,50 @@ export function initPatient(app) {
     }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
 
+  function applyQuickFilter(filter) {
+    const categorySelect = document.querySelector("#patientCategory");
+    const specialtySelect = document.querySelector("#patientSpecialty");
+    const category = filter === "hospital" || filter === "trauma" ? "Hospital" : filter === "clinic" ? "Clinic / Lying-in" : "";
+    const traumaAvailable = Array.from(specialtySelect.options).some((option) => option.value === "Trauma" || option.textContent === "Trauma");
+    const specialty = filter === "trauma" && traumaAvailable ? "Trauma" : "";
+    setSelectDropdownValue(categorySelect, category);
+    setSelectDropdownValue(specialtySelect, specialty);
+    renderList();
+  }
+
+  document.querySelectorAll("[data-quick-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      applyQuickFilter(button.dataset.quickFilter);
+      document.querySelectorAll("[data-quick-filter]").forEach((item) => {
+        const isActive = item === button;
+        item.classList.toggle("is-active", isActive);
+        item.setAttribute("aria-pressed", String(isActive));
+      });
+    });
+  });
+  const patientSearch = document.querySelector("#patientSearch");
+  const clearSearchButton = document.querySelector(".mobile-search-clear");
+  patientSearch.addEventListener("input", () => {
+    clearSearchButton.hidden = !patientSearch.value;
+  });
+  clearSearchButton.addEventListener("click", () => {
+    patientSearch.value = "";
+    clearSearchButton.hidden = true;
+    patientSearch.focus();
+    renderList();
+  });
+  document.querySelector("[data-mobile-map-gps]").addEventListener("click", useGps);
+  document.querySelector("[data-mobile-map-layer]").addEventListener("click", (event) => {
+    const nextStyle = mapService.mapStyle === "satellite" ? "street" : "satellite";
+    mapService.setMapStyle(nextStyle);
+    event.currentTarget.setAttribute("aria-label", `Switch map layer, currently ${nextStyle}`);
+    event.currentTarget.setAttribute("aria-pressed", String(nextStyle === "satellite"));
+    event.currentTarget.classList.toggle("is-active", nextStyle === "satellite");
+  });
+  document.querySelector("[data-mobile-sheet-toggle]").addEventListener("click", () => {
+    setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed"));
+  });
+
   updateRoute();
   renderList();
   if (navigator.geolocation) {
@@ -219,10 +284,10 @@ export function initPatient(app) {
     renderList();
     updateRoute();
   });
-  document.querySelector("[data-open-triage]").addEventListener("click", () => openBasicTriage(app, selected, (triage) => {
+  document.querySelectorAll("[data-open-triage]").forEach((button) => button.addEventListener("click", () => openBasicTriage(app, selected, (triage) => {
     activeTriage = triage;
     renderList();
-  }));
+  })));
 }
 
 function openBasicTriage(app, hospital, onTriage) {

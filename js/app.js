@@ -7,11 +7,17 @@ import { renderAuth, initAuth } from "./views/authView.js";
 import { renderPatient, initPatient } from "./views/patientView.js";
 import { renderRescue, initRescue } from "./views/rescueView.js";
 import { renderAdmin, initAdmin } from "./views/adminView.js";
+import { mobileIcon } from "../assets/icons.js";
 
 class CareRouteApp {
   constructor() {
     this.main = document.querySelector("#mainContent");
     this.modalRegion = document.querySelector("#modalRegion");
+    this.mobileAccountButton = document.querySelector("#mobileAccountButton");
+    this.mobileAccountPopover = document.querySelector("#mobileAccountPopover");
+    document.querySelectorAll("[data-mobile-icon]").forEach((element) => {
+      element.innerHTML = mobileIcon(element.dataset.mobileIcon, Number(element.dataset.iconSize));
+    });
     observeSelectDropdowns();
     this.currentRole = null;
     this.bindGlobalEvents();
@@ -30,16 +36,32 @@ class CareRouteApp {
 
   bindGlobalEvents() {
     document.querySelector("#brandButton").addEventListener("click", () => this.renderAuth());
-    document.querySelector("#resetButton").addEventListener("click", () => {
-      storageService.resetDemo();
-      securityService.audit("DEMO_RESET", this.currentRole || "public", "Demo hospitals and records restored");
-      this.toast("Demo data reset across all local views.");
-      if (this.currentRole) this.navigate(this.currentRole);
-    });
+    document.querySelector("#resetButton").addEventListener("click", () => this.resetDemoData());
     document.querySelector("#auditButton").addEventListener("click", () => this.openAuditDrawer());
     document.querySelector("#mobileView").addEventListener("click", () => this.setViewport("mobile"));
     document.querySelector("#desktopView").addEventListener("click", () => this.setViewport("desktop"));
     document.querySelector("#signOutButton").addEventListener("click", () => this.signOut());
+    this.mobileAccountButton.addEventListener("click", () => {
+      this.setMobileAccountMenuOpen(this.mobileAccountPopover.hidden);
+    });
+    this.mobileAccountPopover.addEventListener("click", (event) => {
+      const action = event.target.closest("[data-mobile-account-action]")?.dataset.mobileAccountAction;
+      if (!action) return;
+      this.setMobileAccountMenuOpen(false);
+      if (action === "switch" || action === "sign-out") this.signOut();
+      else if (action === "reset") this.resetDemoData();
+    });
+    document.addEventListener("click", (event) => {
+      if (!this.mobileAccountPopover.hidden && !event.target.closest("#mobileAccountButton, #mobileAccountPopover")) {
+        this.setMobileAccountMenuOpen(false);
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !this.mobileAccountPopover.hidden) {
+        this.setMobileAccountMenuOpen(false);
+        this.mobileAccountButton.focus();
+      }
+    });
     document.querySelector("#mapModeSelect").addEventListener("change", (event) => {
       mapService.setMode(event.target.value);
       storageService.set(storageService.keys.mapMode, mapService.mode);
@@ -71,8 +93,16 @@ class CareRouteApp {
     });
   }
 
+  moveMobileAccountControls(host) {
+    if (!host) throw new Error("Mobile account controls require a destination element.");
+    host.append(this.mobileAccountButton, this.mobileAccountPopover);
+  }
+
   renderAuth() {
     this.currentRole = null;
+    this.setMobileAccountMenuOpen(false);
+    this.moveMobileAccountControls(document.querySelector(".topbar-controls"));
+    document.body.classList.remove("map-experience-active");
     document.querySelector("#signOutButton").classList.add("hidden");
     document.querySelector("#sessionLabel").classList.add("hidden");
     document.querySelector("#auditButton").classList.add("hidden");
@@ -99,6 +129,7 @@ class CareRouteApp {
   }
 
   signOut(expired = false) {
+    this.setMobileAccountMenuOpen(false);
     const old = storageService.get(storageService.keys.session, null);
     if (old) securityService.audit(expired ? "SESSION_EXPIRED" : "SIGN_OUT", old.role, old.account || "");
     localStorage.removeItem(storageService.keys.session);
@@ -106,7 +137,22 @@ class CareRouteApp {
     if (expired) this.toast("Your demo session expired. Please sign in again.");
   }
 
+  setMobileAccountMenuOpen(open) {
+    this.mobileAccountPopover.hidden = !open;
+    this.mobileAccountButton.setAttribute("aria-expanded", String(open));
+    document.body.classList.toggle("mobile-account-menu-open", open);
+    if (open) this.mobileAccountPopover.querySelector("button")?.focus();
+  }
+
+  resetDemoData() {
+    storageService.resetDemo();
+    securityService.audit("DEMO_RESET", this.currentRole || "public", "Demo hospitals and records restored");
+    this.toast("Demo data reset across all local views.");
+    if (this.currentRole) this.navigate(this.currentRole);
+  }
+
   navigate(role) {
+    this.setMobileAccountMenuOpen(false);
     const session = storageService.get(storageService.keys.session, null);
     if (!session || session.role !== role || securityService.isSessionLocked(session, CONFIG.sessionTimeoutMs)) {
       if (session) this.signOut(true);
@@ -115,6 +161,7 @@ class CareRouteApp {
     }
     storageService.set(storageService.keys.session, securityService.touchSession(session));
     this.currentRole = role;
+    document.body.classList.toggle("map-experience-active", role === "patient" || role === "rescue");
     const mode = storageService.get(storageService.keys.mapMode, "auto");
     mapService.setMode(mode);
     setSelectDropdownValue(document.querySelector("#mapModeSelect"), mapService.mode);
@@ -125,14 +172,17 @@ class CareRouteApp {
     document.querySelector("#sessionLabel").classList.remove("hidden");
     if (role === "patient") {
       this.main.innerHTML = renderPatient();
+      this.moveMobileAccountControls(this.main.querySelector(".mobile-search-row"));
       initPatient(this);
     } else if (role === "rescue") {
       if (!securityService.require(role, "dispatch.manage")) return this.renderAuth();
       this.main.innerHTML = renderRescue();
+      this.moveMobileAccountControls(this.main.querySelector(".mobile-account-anchor"));
       initRescue(this);
     } else if (role === "admin") {
       if (!securityService.require(role, "capacity.manage")) return this.renderAuth();
       this.main.innerHTML = renderAdmin();
+      this.moveMobileAccountControls(document.querySelector(".topbar-controls"));
       initAdmin(this);
     }
     if (this.viewport === "mobile") {

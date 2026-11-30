@@ -314,6 +314,11 @@
   height: 100%;
   display: block;
 }
+.user-location-arrow svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
 
 /* Animated Expandable Hospital Preview Card on Map */
 .map-hospital-card {
@@ -416,6 +421,7 @@
   place-items: center;
   backdrop-filter: blur(4px);
 }
+.map-card-close-mobile-icon { display: none; }
 .map-card-handle {
   position: sticky;
   top: 0;
@@ -569,6 +575,7 @@
   font-size: 11px;
   white-space: nowrap;
 }
+.map-card-phone-link { display: none; }
 .offline-canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
 .map-overlay { position: absolute; top: 10px; left: 10px; z-index: 3; }
 .offline-badge { background: var(--navy); color: var(--white); border-radius: 6px; padding: 7px 9px; font-size: 11px; font-weight: 800; }
@@ -603,6 +610,7 @@
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .select-dropdown-label { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.mobile-select-chevron { display: none; }
 .select-dropdown-trigger::after {
   content: "";
   flex: 0 0 auto;
@@ -1246,5 +1254,796 @@
   }
   .hospital-list {
     max-height: none;
+  }
+}
+
+.mobile-search-row { display: contents; }
+.mobile-search-icon,
+.mobile-search-clear,
+.mobile-account-button,
+.mobile-account-popover,
+.mobile-account-anchor { display: none; }
+.mobile-filter-pills,
+.mobile-triage-button,
+.mobile-map-controls,
+.mobile-navigation-banner,
+.mobile-sheet-summary { display: none; }
+
+@media (max-width: 1023px) {
+  body.map-experience-active {
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body.map-experience-active #app {
+    overflow: hidden;
+  }
+
+  body.map-experience-active #app {
+    width: 100%;
+    height: 100dvh;
+  }
+
+  body.map-experience-active .topbar {
+    display: none;
+  }
+
+  body.map-experience-active .mobile-account-button {
+    display: grid;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 50%;
+    background: #ffffff;
+    color: #0369a1;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+    transition: transform 0.12s ease, background-color 0.18s ease;
+    pointer-events: auto;
+  }
+
+  body.map-experience-active .mobile-account-anchor {
+    position: fixed;
+    top: calc(12px + env(safe-area-inset-top));
+    right: 12px;
+    z-index: 31;
+    display: block;
+    pointer-events: auto;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-row {
+    position: relative;
+  }
+
+  body.map-experience-active .mobile-account-button:active {
+    transform: scale(0.96);
+  }
+
+  body.map-experience-active.mobile-account-menu-open .page[data-role-page="patient"] .filter-bar {
+    z-index: 31;
+  }
+
+  body.map-experience-active.mobile-account-menu-open .page[data-role-page="patient"] .mobile-search-row {
+    z-index: 32;
+  }
+
+  .mobile-account-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 30;
+    width: min(220px, calc(100vw - 24px));
+    padding: 6px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.18);
+    backdrop-filter: blur(12px);
+    pointer-events: auto;
+  }
+
+  .mobile-account-popover:not([hidden]) {
+    display: grid;
+    gap: 2px;
+  }
+
+  .mobile-account-popover button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 42px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--navy);
+    font-size: 13px;
+    font-weight: 650;
+    text-align: left;
+  }
+
+  .mobile-account-popover [data-mobile-icon] {
+    display: grid;
+    flex: 0 0 18px;
+    place-items: center;
+  }
+
+  .mobile-account-popover button:hover,
+  .mobile-account-popover button:focus-visible {
+    outline: 0;
+    background: #e0f2fe;
+    color: #0369a1;
+  }
+
+  .mobile-account-popover button:active {
+    transform: scale(0.98);
+  }
+
+  body.map-experience-active .main-content {
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .page[data-role-page="patient"],
+  .page[data-role-page="rescue"] {
+    position: relative;
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .page[data-role-page="patient"] > .page-header,
+  .page[data-role-page="rescue"] > .page-header {
+    display: none;
+  }
+
+  .page[data-role-page="patient"] .map-layout,
+  .page[data-role-page="rescue"] .map-layout {
+    display: contents;
+  }
+
+  .page[data-role-page="patient"] .map-container,
+  .page[data-role-page="rescue"] .map-container {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    width: 100vw;
+    height: 100dvh;
+    min-height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    overflow: hidden;
+  }
+
+  .page[data-role-page="patient"] .maplibregl-ctrl-bottom-left,
+  .page[data-role-page="rescue"] .maplibregl-ctrl-bottom-left {
+    display: none !important;
+  }
+
+  .page[data-role-page="patient"] .navigation-summary,
+  .page[data-role-page="rescue"] .navigation-summary,
+  .page[data-role-page="patient"] .map-top-bar,
+  .page[data-role-page="rescue"] .map-top-bar,
+  .page[data-role-page="patient"] .map-top-actions,
+  .page[data-role-page="rescue"] .map-top-actions,
+  .page[data-role-page="patient"] .map-container > .map-recenter,
+  .page[data-role-page="rescue"] .map-container > .map-recenter {
+    display: none !important;
+  }
+
+  .page[data-role-page="patient"] .filter-bar {
+    position: fixed;
+    top: calc(12px + env(safe-area-inset-top));
+    left: 12px;
+    right: 12px;
+    z-index: 10;
+    display: block;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    backdrop-filter: blur(12px);
+    pointer-events: auto;
+    animation: mobile-overlay-in 0.25s ease-out both;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-icon {
+    display: grid;
+    flex: 0 0 20px;
+    place-items: center;
+    color: #0369a1;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-row input {
+    flex: 1 1 auto;
+    width: 0;
+    min-width: 0;
+    min-height: 42px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 12px;
+    outline: 0;
+    background: transparent;
+    color: var(--navy);
+    box-shadow: none;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-clear {
+    display: grid;
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #64748b;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-clear[hidden] {
+    display: none !important;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-row input:focus {
+    outline: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-row:focus-within {
+    outline: 2px solid #38bdf8;
+    outline-offset: 1px;
+  }
+
+  .page[data-role-page="patient"] .mobile-triage-button {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 40px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 12px;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    pointer-events: auto;
+    transition: transform 0.12s ease, background-color 0.18s ease;
+  }
+
+  .page[data-role-page="patient"] .mobile-filter-pills {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+    overflow-x: auto;
+    padding: 2px 1px 5px;
+    scrollbar-width: none;
+    pointer-events: auto;
+    animation: mobile-overlay-in 0.25s ease-out both;
+  }
+
+  .page[data-role-page="patient"] .mobile-filter-pills::-webkit-scrollbar { display: none; }
+
+  .page[data-role-page="patient"] .mobile-filter-pill {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 0 14px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    color: var(--navy);
+    font-size: 12px;
+    font-weight: 650;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(12px);
+    transition: transform 0.12s ease, background-color 0.18s ease, color 0.18s ease;
+  }
+
+  .page[data-role-page="patient"] .mobile-filter-pill.is-active {
+    border-color: #0284c7;
+    background: #0284c7;
+    color: #ffffff;
+  }
+
+  .page[data-role-page="patient"] .filter-select { display: none; }
+
+  .page[data-role-page="patient"] .map-workflow-bar,
+  .page[data-role-page="rescue"] .dispatch-toolbar {
+    position: fixed;
+    left: 12px;
+    bottom: calc(26dvh + 14px + env(safe-area-inset-bottom));
+    z-index: 9;
+    display: flex;
+    width: min(230px, calc(100vw - 84px));
+    min-width: 0;
+    margin: 0;
+    padding: 6px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    backdrop-filter: blur(12px);
+    pointer-events: auto;
+  }
+
+  .page[data-role-page="patient"] .map-workflow-bar {
+    align-items: center;
+  }
+
+  .page[data-role-page="patient"] .inline-field { font-size: 0; }
+
+  .page[data-role-page="patient"] .map-workflow-bar .traffic-note,
+  .page[data-role-page="rescue"] .dispatch-toolbar #useGps,
+  .page[data-role-page="rescue"] .dispatch-toolbar #trafficToggle,
+  .page[data-role-page="rescue"] .dispatch-toolbar #trafficStatus {
+    display: none !important;
+  }
+
+  .page[data-role-page="patient"] .inline-field,
+  .page[data-role-page="rescue"] .dispatch-toolbar .field {
+    width: 100%;
+    min-width: 0;
+    color: var(--slate);
+    font-size: 11px;
+  }
+
+  .page[data-role-page="patient"] .inline-field select,
+  .page[data-role-page="rescue"] .dispatch-toolbar .select-dropdown,
+  .page[data-role-page="rescue"] .dispatch-toolbar .select-dropdown-trigger {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .page[data-role-page="patient"] .filter-bar:has(.select-dropdown.is-open),
+  .page[data-role-page="patient"] .map-workflow-bar:has(.select-dropdown.is-open),
+  .page[data-role-page="rescue"] .dispatch-toolbar:has(.select-dropdown.is-open) {
+    z-index: 30;
+  }
+
+  .page[data-role-page="patient"] .select-dropdown-trigger::after,
+  .page[data-role-page="rescue"] .select-dropdown-trigger::after {
+    display: none;
+  }
+
+  .page[data-role-page="patient"] .mobile-select-chevron,
+  .page[data-role-page="rescue"] .mobile-select-chevron {
+    display: grid;
+    flex: 0 0 16px;
+    place-items: center;
+    color: currentColor;
+  }
+
+  .page[data-role-page="patient"] .mobile-select-chevron svg,
+  .page[data-role-page="rescue"] .mobile-select-chevron svg {
+    display: block;
+    transform: rotate(180deg);
+    transition: transform 0.2s ease;
+  }
+
+  .page[data-role-page="patient"] .select-dropdown.is-open .mobile-select-chevron svg,
+  .page[data-role-page="rescue"] .select-dropdown.is-open .mobile-select-chevron svg {
+    transform: rotate(0);
+  }
+
+  .page[data-role-page="rescue"] .dispatch-toolbar .field label { display: none; }
+
+  .mobile-map-controls {
+    position: fixed;
+    right: 12px;
+    bottom: calc(26dvh + 14px + env(safe-area-inset-bottom));
+    z-index: 10;
+    display: grid;
+    gap: 8px;
+    pointer-events: none;
+    transition: opacity 0.18s ease, visibility 0.18s ease;
+  }
+
+  .page.is-sheet-expanded .mobile-map-controls {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  .mobile-map-control {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.92);
+    color: #0369a1;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    backdrop-filter: blur(12px);
+    pointer-events: auto;
+    transition: transform 0.12s ease, background-color 0.18s ease, color 0.18s ease;
+  }
+
+  .mobile-map-control.is-active {
+    background: #0284c7;
+    color: #ffffff;
+  }
+
+  .mobile-map-controls button:active,
+  .mobile-triage-button:active,
+  .mobile-filter-pill:active {
+    transform: scale(0.96);
+  }
+
+  .page[data-role-page="patient"] .route-panel,
+  .page[data-role-page="rescue"] .route-panel {
+    --sheet-peek-height: 26dvh;
+    --sheet-expanded-height: 75dvh;
+    --sheet-snap-offset: calc(var(--sheet-expanded-height) - var(--sheet-peek-height));
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    width: 100vw;
+    height: var(--sheet-expanded-height);
+    max-height: none;
+    margin: 0;
+    overflow: hidden;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-bottom: 0;
+    border-radius: 24px 24px 0 0;
+    background: #ffffff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    transform: translate3d(0, var(--sheet-snap-offset), 0);
+    transition: transform 0.35s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+
+  .page[data-role-page="patient"] .route-panel:not(.is-collapsed),
+  .page[data-role-page="rescue"] .route-panel:not(.is-collapsed) {
+    --sheet-snap-offset: 0px;
+  }
+
+  .page[data-role-page="patient"] .route-panel.is-collapsed,
+  .page[data-role-page="rescue"] .route-panel.is-collapsed {
+    max-height: var(--sheet-expanded-height) !important;
+  }
+
+  .page[data-role-page="patient"] .route-panel.is-dragging,
+  .page[data-role-page="rescue"] .route-panel.is-dragging {
+    transform: translate3d(0, calc(var(--sheet-snap-offset) + var(--sheet-drag-y, 0px)), 0);
+    transition: none !important;
+  }
+
+  .page[data-role-page="patient"] .route-panel-handle,
+  .page[data-role-page="rescue"] .route-panel-handle {
+    position: relative;
+    flex: 0 0 32px;
+    display: grid;
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    border-radius: 24px 24px 0 0;
+    background: #ffffff;
+  }
+
+  .page[data-role-page="patient"] .route-panel-handle::before,
+  .page[data-role-page="rescue"] .route-panel-handle::before {
+    width: 36px;
+    height: 4px;
+    background: #cbd5e1;
+  }
+
+  .page[data-role-page="patient"] .route-panel-handle::after,
+  .page[data-role-page="rescue"] .route-panel-handle::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .page[data-role-page="patient"] .route-panel.is-collapsed > :not(.route-panel-handle),
+  .page[data-role-page="rescue"] .route-panel.is-collapsed > :not(.route-panel-handle) {
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .page[data-role-page="patient"] .route-panel > .panel-header {
+    flex: 0 0 auto;
+    padding: 8px 16px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  }
+
+  .page[data-role-page="patient"] .route-panel > .panel-body,
+  .page[data-role-page="rescue"] .route-panel > .panel-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 12px 16px calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .page[data-role-page="patient"] .hospital-list {
+    max-height: none;
+    gap: 10px;
+  }
+
+  .page[data-role-page="rescue"] .route-panel > .panel-header { display: none; }
+
+  .page[data-role-page="rescue"] .mobile-sheet-summary {
+    display: block;
+    flex: 0 0 auto;
+    padding: 4px 16px 12px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+    background: #ffffff;
+  }
+
+  .page[data-role-page="rescue"] .mobile-sheet-summary.is-hidden { display: none; }
+
+  .mobile-route-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 8px 0 10px;
+  }
+
+  .mobile-route-metrics > div { min-width: 0; }
+  .mobile-route-metrics small { display: block; color: var(--slate); font-size: 9px; font-weight: 700; letter-spacing: 0.06em; }
+  .mobile-route-metrics strong { display: block; margin-top: 3px; color: var(--navy); font-size: 14px; white-space: nowrap; }
+
+  .mobile-route-actions {
+    display: grid;
+    grid-template-columns: 1fr 0.7fr;
+    gap: 8px;
+  }
+
+  .mobile-route-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 42px;
+    border-radius: 13px;
+    transition: transform 0.12s ease;
+  }
+
+  .mobile-route-actions button:active,
+  .mobile-navigation-expand:active { transform: scale(0.96); }
+
+  .mobile-advanced-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: #0369a1;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .page[data-role-page="rescue"] .route-panel.is-collapsed #rescueRoutePanel {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .mobile-navigation-banner {
+    position: fixed;
+    top: calc(12px + env(safe-area-inset-top));
+    left: 12px;
+    right: 60px;
+    z-index: 10;
+    display: block;
+    padding: 12px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.94);
+    color: var(--navy);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
+    backdrop-filter: blur(12px);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-8px);
+    transition: opacity 0.25s ease-out, transform 0.25s ease-out, visibility 0.25s ease-out;
+    pointer-events: none;
+  }
+
+  .mobile-navigation-banner.is-visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0);
+  }
+
+  @keyframes mobile-overlay-in {
+    from { opacity: 0; transform: translateY(-8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .mobile-next-step-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: auto;
+  }
+
+  .mobile-next-step-main > .maneuver-icon {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .mobile-next-step-copy {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .mobile-next-step-copy small,
+  .mobile-next-step-copy span {
+    display: block;
+    overflow: hidden;
+    color: var(--slate);
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-next-step-copy small { color: #0369a1; font-weight: 800; letter-spacing: 0.04em; }
+  .mobile-next-step-copy strong { display: block; overflow: hidden; margin: 2px 0; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+
+  .mobile-navigation-expand {
+    display: grid;
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-radius: 50%;
+    background: #ffffff;
+    color: #0369a1;
+    pointer-events: auto;
+    transition: transform 0.12s ease, background-color 0.18s ease;
+  }
+
+  .mobile-navigation-expand svg {
+    display: block;
+    transition: transform 0.3s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .mobile-navigation-expand[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+
+  .mobile-maneuver-preview {
+    display: flex;
+    gap: 6px;
+    margin: 8px 0 0 52px;
+  }
+
+  .mobile-maneuver-preview:empty { display: none; }
+  .mobile-maneuver-preview .maneuver-icon { width: 28px; height: 28px; }
+
+  .page[data-role-page="patient"] .map-hospital-card,
+  .page[data-role-page="rescue"] .map-hospital-card {
+    left: 12px;
+    right: 12px;
+    bottom: calc(26dvh + 14px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: calc(100dvh - 180px);
+    border-radius: 18px;
+  }
+
+  .page[data-role-page="patient"] .map-hospital-card.is-expanded,
+  .page[data-role-page="rescue"] .map-hospital-card.is-expanded {
+    max-height: calc(100dvh - 100px);
+  }
+
+  .page.has-open-hospital-card .map-hospital-card {
+    position: fixed;
+    z-index: 30;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 70dvh;
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    border-radius: 18px;
+    transform-origin: bottom center;
+  }
+
+  .page.has-open-hospital-card .map-card-phone-link {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 0 8px;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    border-radius: 999px;
+    background: #ffffff;
+    color: #0369a1;
+    font-size: 11px;
+    font-weight: 700;
+    text-decoration: none;
+  }
+
+  .page.has-open-hospital-card .map-card-phone-link svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .page.has-open-hospital-card .map-hospital-card.is-open.is-expanded {
+    max-height: 70dvh;
+  }
+
+  .page.has-open-hospital-card .route-panel {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .page.has-open-hospital-card .mobile-map-controls,
+  .page.has-open-hospital-card .map-workflow-bar,
+  .page.has-open-hospital-card .dispatch-toolbar {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .page.has-open-hospital-card .map-card-close::before,
+  .page.has-open-hospital-card .map-card-close::after {
+    content: none;
+  }
+
+  .page.has-open-hospital-card .map-card-close-mobile-icon {
+    display: grid;
+    place-items: center;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .page[data-role-page="patient"] .route-panel,
+    .page[data-role-page="rescue"] .route-panel,
+    .mobile-navigation-banner,
+    .mobile-map-control,
+    .mobile-filter-pill,
+    .mobile-triage-button,
+    .mobile-navigation-expand svg,
+    .mobile-select-chevron svg,
+    .mobile-account-button {
+      transition: none;
+    }
+    .page[data-role-page="patient"] .mobile-search-row,
+    .page[data-role-page="patient"] .mobile-filter-pills {
+      animation: none;
+    }
   }
 }

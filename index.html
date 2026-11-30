@@ -39,6 +39,23 @@
           <button id="auditButton" class="icon-button" type="button" title="Compliance and audit">Audit</button>
           <button id="resetButton" class="icon-button" type="button" title="Reset demo data">Reset Demo Data</button>
           <button id="signOutButton" class="icon-button hidden" type="button">Sign Out / Switch Account</button>
+          <button id="mobileAccountButton" class="mobile-account-button" type="button" aria-label="Account options" aria-haspopup="true" aria-expanded="false">
+            <span data-mobile-icon="user-round" data-icon-size="20"></span>
+          </button>
+        </div>
+        <div id="mobileAccountPopover" class="mobile-account-popover" role="group" aria-label="Account options" hidden>
+          <button type="button" data-mobile-account-action="switch">
+            <span data-mobile-icon="user-round" data-icon-size="18"></span>
+            <span>Switch account</span>
+          </button>
+          <button type="button" data-mobile-account-action="sign-out">
+            <span data-mobile-icon="log-out" data-icon-size="18"></span>
+            <span>Sign out</span>
+          </button>
+          <button type="button" data-mobile-account-action="reset">
+            <span data-mobile-icon="rotate-ccw" data-icon-size="18"></span>
+            <span>Reset demo</span>
+          </button>
         </div>
       </header>
       <main id="mainContent" class="main-content"></main>

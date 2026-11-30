@@ -1,3 +1,5 @@
+import { mobileIcon } from "../../assets/icons.js";
+
 const dropdowns = new WeakMap();
 let dropdownId = 0;
 let observer;
@@ -38,6 +40,7 @@ function enhanceSelect(select) {
   const width = Math.ceil(select.getBoundingClientRect().width);
   const trigger = document.createElement("button");
   const triggerLabel = document.createElement("span");
+  const mobileChevron = document.createElement("span");
   const menu = document.createElement("div");
   const id = `select-dropdown-${++dropdownId}`;
   const labels = Array.from(select.labels || []).map((label) => label.textContent.trim()).filter(Boolean);
@@ -64,12 +67,14 @@ function enhanceSelect(select) {
   trigger.setAttribute("aria-controls", `${id}-options`);
   trigger.setAttribute("aria-required", String(select.required));
   triggerLabel.className = "select-dropdown-label";
+  mobileChevron.className = "mobile-select-chevron";
+  mobileChevron.innerHTML = mobileIcon("chevron-up", 16);
   menu.id = `${id}-options`;
   menu.className = "select-dropdown-menu";
   menu.setAttribute("role", "listbox");
   menu.setAttribute("aria-label", accessibleName);
   menu.hidden = true;
-  trigger.append(triggerLabel);
+  trigger.append(triggerLabel, mobileChevron);
   wrapper.append(trigger, menu);
 
   const control = {
