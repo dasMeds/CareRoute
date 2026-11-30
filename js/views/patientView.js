@@ -2,6 +2,8 @@ import { icon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { setSelectDropdownValue } from "../components/selectDropdown.js";
+import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
 const COMPLAINTS = ["Chest pain", "Breathing difficulty", "Trauma / injury", "Fever / infection", "Neurologic concern", "Pregnancy / maternity", "Other"];
 
@@ -26,10 +28,10 @@ export function renderPatient() {
       </div>
       <div class="filter-bar" aria-label="Facility filters">
         <input id="patientSearch" type="search" placeholder="Search facility, address, or specialty" aria-label="Search facilities">
-        <select id="patientCategory" aria-label="Filter by category"><option value="">All categories</option><option>Hospital</option><option>Clinic / Lying-in</option><option>Health Center</option></select>
-        <select id="patientSpecialty" aria-label="Filter by specialty"><option value="">All specialties</option>${specialties.map((specialty) => `<option>${securityService.sanitize(specialty)}</option>`).join("")}</select>
-        <select id="patientStatus" aria-label="Filter by availability"><option value="">All availability</option><option>Available</option><option>Moderate</option><option>Full / Diverting</option></select>
-        <select id="patientSort" aria-label="Sort facilities"><option value="recommended">Recommended</option><option value="closest">Closest · fastest ETA</option><option value="least-occupied">Least occupied</option></select>
+        <div class="filter-select"><select id="patientCategory" aria-label="Filter by category"><option value="">All categories</option><option>Hospital</option><option>Clinic / Lying-in</option><option>Health Center</option></select></div>
+        <div class="filter-select"><select id="patientSpecialty" aria-label="Filter by specialty"><option value="">All specialties</option>${specialties.map((specialty) => `<option>${securityService.sanitize(specialty)}</option>`).join("")}</select></div>
+        <div class="filter-select"><select id="patientStatus" aria-label="Filter by availability"><option value="">All availability</option><option>Available</option><option>Moderate</option><option>Full / Diverting</option></select></div>
+        <div class="filter-select"><select id="patientSort" aria-label="Sort facilities"><option value="recommended">Recommended</option><option value="closest">Closest · fastest ETA</option><option value="least-occupied">Least occupied</option></select></div>
       </div>
       <div class="toolbar map-workflow-bar">
         <label class="inline-field">Starting point
@@ -43,6 +45,7 @@ export function renderPatient() {
           <div class="navigation-summary panel" id="patientRoutePreview"></div>
         </div>
         <aside class="panel route-panel">
+          <button type="button" class="route-panel-handle" aria-label="Drag down to collapse route panel" aria-expanded="true"></button>
           <div class="panel-header"><h2>Facilities</h2><span id="patientCount" class="status-badge available">0 results</span></div>
           <div id="patientHospitalList" class="panel-body hospital-list"></div>
         </aside>
@@ -60,7 +63,18 @@ export function initPatient(app) {
   const list = document.querySelector("#patientHospitalList");
   const map = document.querySelector("#patientMap");
   const routePreview = document.querySelector("#patientRoutePreview");
-  document.querySelector("#patientStart").value = "0";
+  const routePanel = document.querySelector(".route-panel");
+  const routePanelHandle = routePanel.querySelector(".route-panel-handle");
+  const setRoutePanelCollapsed = (collapsed) => {
+    routePanel.classList.toggle("is-collapsed", collapsed);
+    routePanelHandle.setAttribute("aria-expanded", String(!collapsed));
+    routePanelHandle.setAttribute("aria-label", `Drag to ${collapsed ? "expand" : "collapse"} route panel`);
+  };
+  attachMobileSheetDrag(routePanelHandle, routePanel, (offsetY, threshold) => {
+    if (offsetY > threshold) setRoutePanelCollapsed(true);
+    else if (offsetY < -threshold) setRoutePanelCollapsed(false);
+  }, () => setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed")));
+  setSelectDropdownValue(document.querySelector("#patientStart"), "0");
 
   function getRoute(hospital) {
     return mapService.route(start, hospital).primary;
@@ -157,13 +171,13 @@ export function initPatient(app) {
     }
     navigator.geolocation.getCurrentPosition((position) => {
       start = { name: "My Current GPS Location", lat: position.coords.latitude, lng: position.coords.longitude };
-      document.querySelector("#patientStart").value = "gps";
+      setSelectDropdownValue(document.querySelector("#patientStart"), "gps");
       renderList();
       updateRoute();
       app.toast("Current location acquired.");
     }, () => {
       const landmarkIndex = mapService.startingPoints.indexOf(start);
-      document.querySelector("#patientStart").value = String(landmarkIndex >= 0 ? landmarkIndex : 0);
+      setSelectDropdownValue(document.querySelector("#patientStart"), String(landmarkIndex >= 0 ? landmarkIndex : 0));
       app.toast("Location permission denied or unavailable. Choose a Valenzuela landmark instead.");
     }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
@@ -173,7 +187,7 @@ export function initPatient(app) {
   if (navigator.geolocation) {
     navigator.geolocation.getCurrentPosition((position) => {
       start = { name: "My Current GPS Location", lat: position.coords.latitude, lng: position.coords.longitude };
-      document.querySelector("#patientStart").value = "gps";
+      setSelectDropdownValue(document.querySelector("#patientStart"), "gps");
       renderList();
       updateRoute();
     }, undefined, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });

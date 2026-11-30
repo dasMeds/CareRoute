@@ -2,6 +2,8 @@ import { icon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { setSelectDropdownValue } from "../components/selectDropdown.js";
+import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
 const transportStatuses = ["Dispatched", "En Route", "Arriving Soon", "Handed Over"];
 const safeNumber = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
@@ -24,7 +26,10 @@ export function renderRescue() {
           <div id="rescueMap" class="map-container"></div>
           <div class="navigation-summary panel" id="navigationSummary"></div>
         </section>
-        <aside class="panel route-panel"><div class="panel-header"><h2>Route & diversion</h2></div><div class="panel-body" id="rescueRoutePanel"></div></aside>
+        <aside class="panel route-panel">
+          <button type="button" class="route-panel-handle" aria-label="Drag down to collapse route panel" aria-expanded="true"></button>
+          <div class="panel-header"><h2>Route & diversion</h2></div><div class="panel-body" id="rescueRoutePanel"></div>
+        </aside>
       </div>
     </section>
   `;
@@ -43,7 +48,18 @@ export function initRescue(app) {
   const map = document.querySelector("#rescueMap");
   const panel = document.querySelector("#rescueRoutePanel");
   const summary = document.querySelector("#navigationSummary");
-  document.querySelector("#rescueStart").value = "0";
+  const routePanel = document.querySelector(".route-panel");
+  const routePanelHandle = routePanel.querySelector(".route-panel-handle");
+  const setRoutePanelCollapsed = (collapsed) => {
+    routePanel.classList.toggle("is-collapsed", collapsed);
+    routePanelHandle.setAttribute("aria-expanded", String(!collapsed));
+    routePanelHandle.setAttribute("aria-label", `Drag to ${collapsed ? "expand" : "collapse"} route panel`);
+  };
+  attachMobileSheetDrag(routePanelHandle, routePanel, (offsetY, threshold) => {
+    if (offsetY > threshold) setRoutePanelCollapsed(true);
+    else if (offsetY < -threshold) setRoutePanelCollapsed(false);
+  }, () => setRoutePanelCollapsed(!routePanel.classList.contains("is-collapsed")));
+  setSelectDropdownValue(document.querySelector("#rescueStart"), "0");
   const storedTransport = storageService.getTransport();
   if (storedTransport?.hospitalId === destination.id) {
     navigationState = storedTransport.status === "Handed Over" ? "complete" : "paused";
@@ -293,13 +309,13 @@ export function initRescue(app) {
     navigator.geolocation.getCurrentPosition((position) => {
       start = { name: "My Current GPS Location", lat: safeNumber(position.coords.latitude, NaN), lng: safeNumber(position.coords.longitude, NaN) };
       if (!Number.isFinite(start.lat) || !Number.isFinite(start.lng)) return app.toast("GPS returned invalid coordinates.");
-      document.querySelector("#rescueStart").value = "gps";
+      setSelectDropdownValue(document.querySelector("#rescueStart"), "gps");
       resetNavigation();
       app.toast("GPS location acquired.");
       renderRoute();
     }, () => {
       const landmarkIndex = mapService.startingPoints.indexOf(start);
-      document.querySelector("#rescueStart").value = String(landmarkIndex >= 0 ? landmarkIndex : 0);
+      setSelectDropdownValue(document.querySelector("#rescueStart"), String(landmarkIndex >= 0 ? landmarkIndex : 0));
       app.toast("GPS permission denied or unavailable. Using the selected Valenzuela landmark.");
     }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
@@ -340,10 +356,10 @@ export function initRescue(app) {
   if (navigator.geolocation) {
     navigator.geolocation.getCurrentPosition((position) => {
       start = { name: "My Current GPS Location", lat: position.coords.latitude, lng: position.coords.longitude };
-      document.querySelector("#rescueStart").value = "gps";
+      setSelectDropdownValue(document.querySelector("#rescueStart"), "gps");
       renderRoute();
     }, () => {
-      document.querySelector("#rescueStart").value = "0";
+      setSelectDropdownValue(document.querySelector("#rescueStart"), "0");
     }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
 }

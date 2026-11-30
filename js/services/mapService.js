@@ -4,6 +4,7 @@ import * as maplibreModule from "maplibre-gl";
 import { storageService } from "./storageService.js";
 import { resolveCapacityStatus } from "../data/hospitals.js";
 import { USER_LOCATION_ICON_URL } from "../../assets/icons.js";
+import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
 const DEFAULT_TRAFFIC_API_KEY = "Td7NkxMVT7JOeJkDvMwLKPgnle0wtHrU";
 const VALENZUELA_CENTER_LNGLAT = [120.9830, 14.7011];
@@ -578,6 +579,7 @@ export const mapService = {
   wikipediaInFlight: new Map(),
   wikipediaQueueChain: Promise.resolve(),
   activeCardHospital: null,
+  cardDismissToken: 0,
   resolveOsmPhotoUrl,
   createHospitalPin,
   createUserLocationIcon,
@@ -887,9 +889,10 @@ export const mapService = {
     const etaText = `${Math.max(1, Math.round(finite(activePrimary?.eta, 1)))} min ETA`;
 
     return `
+      <button type="button" class="map-card-handle" aria-label="Drag down to close hospital preview"></button>
       <div class="map-card-banner">
         ${bannerContent}
-        <button type="button" class="map-card-close" data-close-hospital-card aria-label="Close hospital preview">&times;</button>
+        <button type="button" class="map-card-close" data-close-hospital-card aria-label="Close hospital preview"></button>
       </div>
       <div class="map-card-body">
         <div class="map-card-meta">
@@ -933,14 +936,41 @@ export const mapService = {
     const cardEl = this.container.querySelector(".map-hospital-card");
     if (!cardEl) return;
 
+    this.cardDismissToken += 1;
     this.activeCardHospital = hospital;
     this.syncHospitalMarkerHighlights();
+    cardEl.classList.remove("is-dragging", "is-dismissing", "is-expanded");
+    cardEl.style.removeProperty("--sheet-drag-y");
     cardEl.hidden = false;
     cardEl.innerHTML = this.buildHospitalCardMarkup(hospital);
 
-    cardEl.querySelector("[data-close-hospital-card]")?.addEventListener("click", (event) => {
-      event.stopPropagation();
-      this.closeHospitalCard();
+    const handle = cardEl.querySelector(".map-card-handle");
+    attachMobileSheetDrag(handle, cardEl, (offsetY, threshold) => {
+      if (offsetY > threshold) {
+        cardEl.classList.add("is-dismissing");
+        const dismissToken = ++this.cardDismissToken;
+        const finishDismiss = () => {
+          if (dismissToken === this.cardDismissToken && this.activeCardHospital?.id === hospital.id) {
+            this.closeHospitalCard();
+          }
+        };
+        const onTransitionEnd = (event) => {
+          if (event.target !== cardEl || event.propertyName !== "transform") return;
+          cardEl.removeEventListener("transitionend", onTransitionEnd);
+          finishDismiss();
+        };
+        cardEl.addEventListener("transitionend", onTransitionEnd);
+        window.setTimeout(finishDismiss, 360);
+      } else if (offsetY < -threshold) {
+        cardEl.classList.add("is-expanded");
+      }
+    }, () => this.closeHospitalCard());
+
+    cardEl.querySelectorAll("[data-close-hospital-card]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.closeHospitalCard();
+      });
     });
     cardEl.querySelector("[data-route-hospital-card]")?.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -961,11 +991,13 @@ export const mapService = {
   },
 
   closeHospitalCard() {
+    this.cardDismissToken += 1;
     this.activeCardHospital = null;
     this.syncHospitalMarkerHighlights();
     const cardEl = this.container?.querySelector?.(".map-hospital-card");
     if (!cardEl) return;
-    cardEl.classList.remove("is-open");
+    cardEl.classList.remove("is-open", "is-dragging", "is-dismissing", "is-expanded");
+    cardEl.style.removeProperty("--sheet-drag-y");
   },
 
   async fetchNearbyHospitals(centerLat, centerLng, radiusMeters = OVERPASS_RADIUS_METERS) {

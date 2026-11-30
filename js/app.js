@@ -2,6 +2,7 @@ import { CONFIG } from "./config.js";
 import { storageService } from "./services/storageService.js";
 import { securityService } from "./services/securityService.js";
 import { mapService } from "./services/mapService.js";
+import { observeSelectDropdowns, setSelectDropdownValue } from "./components/selectDropdown.js";
 import { renderAuth, initAuth } from "./views/authView.js";
 import { renderPatient, initPatient } from "./views/patientView.js";
 import { renderRescue, initRescue } from "./views/rescueView.js";
@@ -11,12 +12,13 @@ class CareRouteApp {
   constructor() {
     this.main = document.querySelector("#mainContent");
     this.modalRegion = document.querySelector("#modalRegion");
+    observeSelectDropdowns();
     this.currentRole = null;
     this.bindGlobalEvents();
     this.initializeData();
     const savedMode = storageService.get(storageService.keys.mapMode, "auto");
     mapService.setMode(savedMode);
-    document.querySelector("#mapModeSelect").value = mapService.mode;
+    setSelectDropdownValue(document.querySelector("#mapModeSelect"), mapService.mode);
     this.restoreSession();
   }
 
@@ -115,7 +117,7 @@ class CareRouteApp {
     this.currentRole = role;
     const mode = storageService.get(storageService.keys.mapMode, "auto");
     mapService.setMode(mode);
-    document.querySelector("#mapModeSelect").value = mapService.mode;
+    setSelectDropdownValue(document.querySelector("#mapModeSelect"), mapService.mode);
     document.querySelector("#signOutButton").classList.remove("hidden");
     document.querySelector("#auditButton").classList.toggle("hidden", !securityService.can(role, "audit.view"));
     const roleNames = { patient: "Patient / Public", rescue: "Ambulance / Rescue", admin: "Hospital Administrator" };
