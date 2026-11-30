@@ -1,6 +1,7 @@
 // js/services/mapService.js
 
 import * as maplibreModule from "maplibre-gl";
+import { CONFIG } from "../config.js";
 import { storageService } from "./storageService.js";
 import { resolveCapacityStatus } from "../data/hospitals.js";
 import { mobileIcon, USER_LOCATION_ICON_URL } from "../../assets/icons.js";
@@ -19,6 +20,7 @@ const ESRI_WORLD_IMAGERY_TILES = [
 
 const SOURCE_IDS = Object.freeze({
   satellite: "careroute-satellite-source",
+  tomtomTraffic: "careroute-tomtom-traffic-source",
   altRoute: "careroute-alt-route",
   primaryRoute: "careroute-primary-route",
   trafficRoute: "careroute-traffic-route",
@@ -28,6 +30,7 @@ const SOURCE_IDS = Object.freeze({
 
 const LAYER_IDS = Object.freeze({
   satellite: "careroute-satellite-layer",
+  tomtomTraffic: "careroute-tomtom-traffic-layer",
   buildings3d: "careroute-3d-buildings",
   gpsAccuracyFill: "careroute-gps-accuracy-fill",
   gpsAccuracyLine: "careroute-gps-accuracy-line",
@@ -626,6 +629,97 @@ function normalizeOsrmRoute(route) {
   };
 }
 
+function mapTomTomManeuver(rawManeuver) {
+  const m = String(rawManeuver || "").toUpperCase();
+  if (m.includes("ARRIVE")) return { type: "arrive", modifier: "" };
+  if (m.includes("DEPART")) return { type: "depart", modifier: "" };
+  if (m.includes("ROUNDABOUT")) return { type: "roundabout", modifier: "" };
+  if (m.includes("UTURN")) return { type: "turn", modifier: "uturn" };
+  if (m.includes("SHARP_LEFT")) return { type: "turn", modifier: "sharp left" };
+  if (m.includes("SHARP_RIGHT")) return { type: "turn", modifier: "sharp right" };
+  if (m.includes("BEAR_LEFT") || m.includes("KEEP_LEFT")) return { type: "turn", modifier: "slight left" };
+  if (m.includes("BEAR_RIGHT") || m.includes("KEEP_RIGHT")) return { type: "turn", modifier: "slight right" };
+  if (m.includes("LEFT")) return { type: "turn", modifier: "left" };
+  if (m.includes("RIGHT")) return { type: "turn", modifier: "right" };
+  if (m.includes("MERGE")) return { type: "merge", modifier: "" };
+  return { type: "continue", modifier: "straight" };
+}
+
+function normalizeTomTomRoute(route) {
+  const points = (route.legs || []).flatMap((leg) =>
+    (leg.points || [])
+      .filter((pt) => Number.isFinite(Number(pt?.latitude)) && Number.isFinite(Number(pt?.longitude)))
+      .map((pt) => ({ lat: Number(pt.latitude), lng: Number(pt.longitude) }))
+  );
+
+  const summary = route.summary || {};
+  const totalMeters = Math.max(100, finite(summary.lengthInMeters, 100));
+  const travelSeconds = Math.max(60, finite(summary.travelTimeInSeconds, 60));
+  const noTrafficSeconds = Math.max(1, finite(summary.noTrafficTravelTimeInSeconds, travelSeconds));
+  const delaySeconds = Math.max(0, finite(summary.trafficDelayInSeconds, travelSeconds - noTrafficSeconds));
+  const trafficFactor = clamp(travelSeconds / noTrafficSeconds, 0.85, 3.0);
+  const routeCongestion = delaySeconds >= 240 || trafficFactor >= 1.45 ? "Heavy" : delaySeconds >= 90 || trafficFactor >= 1.18 ? "Moderate" : "Smooth";
+
+  const instructions = route.guidance?.instructions || [];
+  const steps = instructions.map((inst, index) => {
+    const nextInst = instructions[index + 1];
+    const startOffset = Math.max(0, finite(inst.routeOffsetInMeters, 0));
+    const endOffset = nextInst ? Math.max(startOffset, finite(nextInst.routeOffsetInMeters, startOffset)) : totalMeters;
+    const stepMeters = Math.max(0, endOffset - startOffset);
+    const stepSeconds = Math.max(0, (nextInst ? finite(nextInst.travelTimeInSeconds, travelSeconds) : travelSeconds) - finite(inst.travelTimeInSeconds, 0));
+    const { type, modifier } = mapTomTomManeuver(inst.maneuver);
+    const road = String(inst.street || inst.roadNumbers?.[0] || "Valenzuela road");
+    const stepRatio = stepMeters > 0 && stepSeconds > 0 ? 30 / Math.max(5, (stepMeters / 1000) / (stepSeconds / 3600)) : trafficFactor;
+    const startPtIdx = Math.min(Math.max(0, points.length - 1), Math.floor((startOffset / totalMeters) * Math.max(0, points.length - 1)));
+    const endPtIdx = Math.min(Math.max(0, points.length - 1), Math.max(startPtIdx + 1, Math.ceil((endOffset / totalMeters) * Math.max(0, points.length - 1))));
+    const stepPoints = points.slice(startPtIdx, endPtIdx + 1);
+
+    return {
+      maneuver: type === "turn" && modifier ? `turn-${modifier}` : type,
+      maneuverType: type,
+      maneuverModifier: modifier,
+      instruction: String(inst.message || maneuverInstruction(type, modifier, road)),
+      road,
+      distanceKm: Number((stepMeters / 1000).toFixed(2)),
+      durationSeconds: stepSeconds,
+      congestion: congestionLabel(Math.max(stepRatio, trafficFactor)),
+      points: stepPoints.length >= 2 ? stepPoints : points.slice(0, 2)
+    };
+  });
+
+  const distanceKmVal = Math.max(0.1, totalMeters / 1000);
+  const eta = Math.max(1, Math.round(travelSeconds / 60));
+  const speedKmh = Number((distanceKmVal / (eta / 60)).toFixed(1));
+  const hasCongestion = routeCongestion !== "Smooth" || steps.some((step) => step.congestion !== "Smooth");
+
+  return {
+    points,
+    segments: steps.map((step) => ({
+      road: step.road,
+      distanceKm: step.distanceKm,
+      points: step.points,
+      congestion: step.congestion
+    })),
+    distanceKm: Number(distanceKmVal.toFixed(2)),
+    eta,
+    trafficDelayMin: Math.round(delaySeconds / 60),
+    speedKmh: Number.isFinite(speedKmh) ? speedKmh : 0,
+    hasCongestion,
+    trafficMode: "live",
+    steps: steps.length
+      ? steps
+      : [{
+          maneuver: "arrive",
+          maneuverType: "arrive",
+          maneuverModifier: "",
+          instruction: "Arrive at destination",
+          road: "Destination",
+          distanceKm: 0,
+          points: []
+        }]
+  };
+}
+
 function applyTrafficRedirect(primary, alternative, autoReroute) {
   if (!alternative) {
     return { primary, alternative: null, rerouted: false, rerouteReason: "" };
@@ -700,6 +794,7 @@ export const mapService = {
   getTrafficApiKey() {
     const candidates = [
       this.trafficApiKey,
+      CONFIG?.tomtomApiKey,
       typeof window !== "undefined" ? window.CAREROUTE_TRAFFIC_KEY : "",
       (() => {
         try {
@@ -878,6 +973,29 @@ export const mapService = {
     const lib = getMapLibre();
     if (lib?.Map) return true;
     return false;
+  },
+
+  async requestTomTomRoute(start, destination, apiKey = this.getTrafficApiKey()) {
+    if (!apiKey || !navigator.onLine) return null;
+    const [startLng, startLat] = toLngLat(start);
+    const [destLng, destLat] = toLngLat(destination);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      const url = `https://api.tomtom.com/routing/1/calculateRoute/${startLat},${startLng}:${destLat},${destLng}/json?key=${encodeURIComponent(apiKey)}&traffic=true&travelMode=car&instructionsType=text&maxAlternatives=1`;
+      const response = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error(`TomTom Routing HTTP ${response.status}`);
+      const payload = await response.json();
+      if (!Array.isArray(payload.routes) || !payload.routes.length) {
+        throw new Error("TomTom Routing returned no routes");
+      }
+      const routes = payload.routes.map((r) => normalizeTomTomRoute(r));
+      if (routes[0].points.length < 2) throw new Error("No TomTom route geometry");
+      return routes;
+    } finally {
+      clearTimeout(timeout);
+    }
   },
 
   async requestOsrmRoute(start, destination) {
@@ -1584,20 +1702,43 @@ out center tags;`;
       try {
         if (!(await this.loadMapLibre())) throw new Error("MapLibre unavailable");
         if (request !== this.routeCalculationToken) return result;
-        const routes = await this.requestOsrmRoute(safeStart, destination);
-        if (request !== this.routeCalculationToken) return result;
+        let routes = null;
+        let routeSource = "OSRM";
+        let liveTrafficActive = false;
+
+        if (this.getTrafficApiKey()) {
+          try {
+            const tomtomRoutes = await this.requestTomTomRoute(safeStart, destination);
+            if (request !== this.routeCalculationToken) return result;
+            if (tomtomRoutes?.length) {
+              routes = tomtomRoutes;
+              routeSource = "TomTom";
+              liveTrafficActive = true;
+            }
+          } catch {
+            // Fall back seamlessly to OSRM
+          }
+        }
+
+        if (!routes) {
+          routes = await this.requestOsrmRoute(safeStart, destination);
+          if (request !== this.routeCalculationToken) return result;
+        }
 
         let primary = { ...routes[0], label: "Primary route" };
         let alternative = routes[1] ? { ...routes[1], label: "Alternate route" } : null;
 
-        const livePrimary = await this.fetchLiveTraffic(primary);
-        if (request !== this.routeCalculationToken) return result;
-        if (livePrimary) {
-          primary = livePrimary;
-          if (alternative) {
-            const liveAlt = await this.fetchLiveTraffic(alternative);
-            if (request !== this.routeCalculationToken) return result;
-            if (liveAlt) alternative = liveAlt;
+        if (!liveTrafficActive) {
+          const livePrimary = await this.fetchLiveTraffic(primary);
+          if (request !== this.routeCalculationToken) return result;
+          if (livePrimary) {
+            primary = livePrimary;
+            liveTrafficActive = true;
+            if (alternative) {
+              const liveAlt = await this.fetchLiveTraffic(alternative);
+              if (request !== this.routeCalculationToken) return result;
+              if (liveAlt) alternative = liveAlt;
+            }
           }
         }
 
@@ -1608,8 +1749,8 @@ out center tags;`;
           alternative: redirected.alternative,
           rerouted: redirected.rerouted,
           rerouteReason: redirected.rerouteReason,
-          source: "OSRM",
-          trafficMode: livePrimary ? "live" : "estimated"
+          source: routeSource,
+          trafficMode: liveTrafficActive ? "live" : "estimated"
         };
       } catch (error) {
         if (request !== this.routeCalculationToken) return result;
@@ -1666,6 +1807,33 @@ out center tags;`;
         },
         firstSymbolId
       );
+    }
+
+    const tomtomKey = this.getTrafficApiKey();
+    if (tomtomKey) {
+      if (!activeMap.getSource?.(SOURCE_IDS.tomtomTraffic)) {
+        activeMap.addSource?.(SOURCE_IDS.tomtomTraffic, {
+          type: "raster",
+          tiles: [
+            `https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png?key=${encodeURIComponent(tomtomKey)}`
+          ],
+          tileSize: 256,
+          maxzoom: 22,
+          attribution: "Traffic &copy; TomTom"
+        });
+      }
+      if (!activeMap.getLayer?.(LAYER_IDS.tomtomTraffic)) {
+        activeMap.addLayer?.(
+          {
+            id: LAYER_IDS.tomtomTraffic,
+            type: "raster",
+            source: SOURCE_IDS.tomtomTraffic,
+            layout: { visibility: this.trafficEnabled ? "visible" : "none" },
+            paint: { "raster-opacity": 0.78, "raster-fade-duration": 150 }
+          },
+          firstSymbolId
+        );
+      }
     }
 
     for (const sourceId of [SOURCE_IDS.gpsAccuracy, SOURCE_IDS.altRoute, SOURCE_IDS.primaryRoute, SOURCE_IDS.trafficRoute, SOURCE_IDS.routeArrows]) {
@@ -2593,6 +2761,13 @@ out center tags;`;
 
   setTrafficEnabled(enabled) {
     this.trafficEnabled = Boolean(enabled);
+    if (this.map && this.mapStyleReady) {
+      if (this.map.getLayer?.(LAYER_IDS.tomtomTraffic)) {
+        this.map.setLayoutProperty?.(LAYER_IDS.tomtomTraffic, "visibility", this.trafficEnabled ? "visible" : "none");
+      }
+      this.syncActiveRouteSources?.();
+      return;
+    }
     if (this.container?.isConnected) this.render(this.container, this.options || {});
   },
 

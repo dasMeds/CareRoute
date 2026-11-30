@@ -1,7 +1,9 @@
 import { icon, mobileIcon } from "../../assets/icons.js";
+import { isErAdmissionLocked } from "../data/hospitals.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { areaService } from "../services/areaService.js";
 import { createVoiceSearchController, VoiceNavigator, isArriveStep, resolveStepIndexByProgress } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
@@ -59,6 +61,7 @@ function complaintSpecialty(complaint, age) {
 export function renderPatient() {
   const hospitals = storageService.getHospitals();
   const specialties = [...new Set(hospitals.flatMap((hospital) => hospital.specialties || []))].sort();
+  const diagnostics = [...new Set(hospitals.flatMap((hospital) => hospital.diagnostics || []))].sort();
   return `
     <section class="page" data-role-page="patient">
       <div class="page-header">
@@ -80,9 +83,11 @@ export function renderPatient() {
           <button type="button" class="mobile-filter-pill" data-quick-filter="hospital" aria-pressed="false">Hospital</button>
           <button type="button" class="mobile-filter-pill" data-quick-filter="trauma" aria-pressed="false">ER / Trauma</button>
           <button type="button" class="mobile-filter-pill" data-quick-filter="clinic" aria-pressed="false">Clinic</button>
+          <button type="button" class="mobile-filter-pill" data-quick-filter="ct-scan" aria-pressed="false">CT Scan</button>
         </div>
         <div class="filter-select"><select id="patientCategory" aria-label="Filter by category"><option value="">All categories</option><option>Hospital</option><option>Clinic / Lying-in</option><option>Health Center</option></select></div>
         <div class="filter-select"><select id="patientSpecialty" aria-label="Filter by specialty"><option value="">All specialties</option>${specialties.map((specialty) => `<option>${securityService.sanitize(specialty)}</option>`).join("")}</select></div>
+        <div class="filter-select"><select id="patientEquipment" aria-label="Filter by equipment or diagnostics"><option value="">All equipment & diagnostics</option>${diagnostics.map((item) => `<option>${securityService.sanitize(item)}</option>`).join("")}</select></div>
         <div class="filter-select"><select id="patientStatus" aria-label="Filter by availability"><option value="">All availability</option><option>Available</option><option>Moderate</option><option>Full / Diverting</option></select></div>
         <div class="filter-select"><select id="patientSort" aria-label="Sort facilities"><option value="recommended">Recommended</option><option value="closest">Closest · fastest ETA</option><option value="least-occupied">Least occupied</option></select></div>
       </div>
@@ -182,17 +187,21 @@ export function initPatient(app) {
     const status = availabilityStatus(hospital);
     const statusClass = status === "Available" ? "available" : status === "Moderate" ? "moderate" : "full";
     const route = getRoute(hospital);
+    const locked = isErAdmissionLocked(hospital);
+    const openDiagnostics = (hospital.diagnostics || []).filter((item) => hospital.diagnosticAvailability?.[item] !== false);
     const matched = activeTriage && activeTriage.specialty &&
       hospital.specialties.includes(activeTriage.specialty) &&
       hospital.specialtyAvailability?.[activeTriage.specialty] !== false &&
       hospital.available > 0;
     return `
       <article class="hospital-card ${selected?.id === hospital.id ? "selected" : ""} ${matched ? "triage-match" : ""}" data-hospital-id="${securityService.sanitize(hospital.id)}">
-        <div class="hospital-title"><div><h3>${securityService.sanitize(hospital.name)}</h3><div class="hospital-address">${securityService.sanitize(hospital.address)}</div></div><span class="status-badge ${statusClass}">${status}</span></div>
+        <div class="hospital-title"><div><h3>${securityService.sanitize(hospital.name)}</h3><div class="hospital-address">${securityService.sanitize(hospital.address)}</div></div><span class="status-badge ${statusClass}">${locked ? "ER Locked" : status}</span></div>
         ${matched ? '<span class="match-label">Matches triage specialty · accepting beds listed</span>' : ""}
+        ${locked && openDiagnostics.length ? '<span class="match-label" style="background:#EFF6FF;color:#1D4ED8">ER Full · Diagnostics Open</span>' : ""}
         <div class="capacity-row"><strong>${hospital.available}/${hospital.total}</strong><span>${fill}% available · ${route.distanceKm.toFixed(1)} km · ${route.eta} min</span></div>
         <div class="occupancy"><div class="occupancy-fill ${statusClass}" style="width:${fill}%"></div></div>
         <small>${(hospital.specialties || []).map((item) => `${securityService.sanitize(item)}${hospital.specialtyAvailability?.[item] === false ? " · unavailable" : ""}`).join(" · ")}</small>
+        ${(hospital.diagnostics || []).length ? `<small style="display:block;margin-top:4px;color:var(--slate)"><strong>Diagnostics:</strong> ${hospital.diagnostics.map((item) => `${securityService.sanitize(item)}${hospital.diagnosticAvailability?.[item] === false ? " (off)" : ""}`).join(" · ")}</small>` : ""}
       </article>`;
   }
 
@@ -202,12 +211,14 @@ export function initPatient(app) {
     const category = document.querySelector("#patientCategory").value;
     const status = document.querySelector("#patientStatus").value;
     const specialty = document.querySelector("#patientSpecialty").value;
+    const equipment = document.querySelector("#patientEquipment")?.value || "";
     const sort = document.querySelector("#patientSort").value;
     const results = hospitals.filter((hospital) =>
-      (!search || `${hospital.name} ${hospital.address} ${(hospital.specialties || []).join(" ")}`.toLowerCase().includes(search)) &&
+      (!search || `${hospital.name} ${hospital.address} ${hospital.barangay || ""} ${(hospital.specialties || []).join(" ")} ${(hospital.diagnostics || []).join(" ")}`.toLowerCase().includes(search)) &&
       (!category || hospital.category === category) &&
       (!status || availabilityStatus(hospital) === status) &&
-      (!specialty || ((hospital.specialties || []).includes(specialty) && hospital.specialtyAvailability?.[specialty] !== false))
+      (!specialty || ((hospital.specialties || []).includes(specialty) && hospital.specialtyAvailability?.[specialty] !== false)) &&
+      (!equipment || ((hospital.diagnostics || []).includes(equipment) && hospital.diagnosticAvailability?.[equipment] !== false))
     );
     const eta = (hospital) => getRoute(hospital).eta;
     if (sort === "closest") {
@@ -333,14 +344,14 @@ export function initPatient(app) {
     routePreview.innerHTML = `
       <div class="panel-body">
         ${diversion ? `<div class="diversion-warning"><strong>Facility is Full / Diverting.</strong> ${closest ? `Nearest accepting alternative: ${securityService.sanitize(closest.name)} (${getRoute(closest).eta} min).` : "No accepting alternatives are listed."}</div>` : ""}
-        <div class="session-row"><div><strong>Route to ${securityService.sanitize(selected.name)}</strong><small>${running ? "Turn-by-turn navigation active" : routeResult.source === "OSRM" ? "OSRM street route" : "Offline Valenzuela road-grid estimate"}</small></div><span class="status-badge ${routeResult.trafficMode === "live" ? "available" : "moderate"}">${routeResult.trafficMode === "live" ? "Live Traffic Active" : "Offline Estimate"}</span></div>
+        <div class="session-row"><div><strong>Route to ${securityService.sanitize(selected.name)}</strong><small>${running ? "Turn-by-turn navigation active" : routeResult.source === "TomTom" ? `TomTom live traffic route${routeResult.primary.trafficDelayMin ? ` · +${routeResult.primary.trafficDelayMin} min delay` : ""}` : routeResult.source === "OSRM" ? "OSRM street route" : "Offline Valenzuela road-grid estimate"}</small></div><span class="status-badge ${routeResult.trafficMode === "live" ? "available" : "moderate"}">${routeResult.trafficMode === "live" ? "Live Traffic Active" : "Offline Estimate"}</span></div>
         <div class="grid-2 route-metrics" style="margin-top:8px"><div class="metric"><span>Distance</span><strong>${remainKm.toFixed(1)} km</strong></div><div class="metric"><span>ETA</span><strong>${remainEta} min</strong></div></div>
         ${running && currentStep ? `<div class="current-instruction"><span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(currentStep)}</span><div><small>NEXT STEP</small><strong>${securityService.sanitize(currentStep.instruction)}</strong><small>${securityService.sanitize(currentStep.road || "Valenzuela road")} · ${Number(currentStep.distanceKm || 0).toFixed(1)} km</small></div></div>` : ""}
         <div class="navigation-controls">
           <button type="button" class="${running ? "danger-button" : "primary-button"}" id="patientNavToggle">${running ? "End Route" : "Start Navigation"}</button>
           <button type="button" class="secondary-button voice-mute-inline ${muted ? "is-muted" : ""}" id="patientVoiceMuteDesktop" data-voice-mute aria-label="${muted ? "Unmute" : "Mute"} voice navigation" aria-pressed="${muted}" title="${muted ? "Voice muted" : "Voice navigation on"}">${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span></button>
         </div>
-        <small class="traffic-note">${routeResult.trafficMode === "live" ? "Traffic category estimated from current OSRM route duration; OSRM does not provide verified incidents." : "Traffic and route are estimates; offline mode uses time-of-day corridor telemetry."}</small>
+        <small class="traffic-note">${routeResult.source === "TomTom" ? "Live traffic flow overlay and real-time ETA powered by TomTom Traffic API." : routeResult.trafficMode === "live" ? "Traffic flow enhanced with TomTom live speed telemetry." : "Traffic and route are estimates; offline mode uses time-of-day corridor telemetry."}</small>
         <ol class="step-list">${steps.slice(0, 4).map((step, idx) => `<li class="${running && idx === stepIndex ? "current-step" : ""}">${securityService.sanitize(step.instruction)} · ${Number(step.distanceKm || 0).toFixed(1)} km</li>`).join("")}</ol>
       </div>`;
 
@@ -490,11 +501,14 @@ export function initPatient(app) {
   function applyQuickFilter(filter) {
     const categorySelect = document.querySelector("#patientCategory");
     const specialtySelect = document.querySelector("#patientSpecialty");
+    const equipmentSelect = document.querySelector("#patientEquipment");
     const category = filter === "hospital" || filter === "trauma" ? "Hospital" : filter === "clinic" ? "Clinic / Lying-in" : "";
     const traumaAvailable = Array.from(specialtySelect.options).some((option) => option.value === "Trauma" || option.textContent === "Trauma");
     const specialty = filter === "trauma" && traumaAvailable ? "Trauma" : "";
+    const equipment = filter === "ct-scan" ? "CT Scan" : "";
     setSelectDropdownValue(categorySelect, category);
     setSelectDropdownValue(specialtySelect, specialty);
+    if (equipmentSelect) setSelectDropdownValue(equipmentSelect, equipment);
     document.querySelectorAll("[data-quick-filter]").forEach((item) => {
       const isActive = item.dataset.quickFilter === filter;
       item.classList.toggle("is-active", isActive);
@@ -580,8 +594,8 @@ export function initPatient(app) {
     }, undefined, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
   }
 
-  ["patientSearch", "patientCategory", "patientStatus", "patientSpecialty", "patientSort"].forEach((id) =>
-    document.querySelector(`#${id}`).addEventListener("input", renderList));
+  ["patientSearch", "patientCategory", "patientStatus", "patientSpecialty", "patientEquipment", "patientSort"].forEach((id) =>
+    document.querySelector(`#${id}`)?.addEventListener("input", renderList));
   document.querySelector("#patientStart").addEventListener("change", (event) => {
     if (event.target.value === "gps") useGps();
     else selectStart(Number(event.target.value));
@@ -606,18 +620,21 @@ export function initPatient(app) {
     renderList();
     updateRoute();
   });
-  document.querySelectorAll("[data-open-triage]").forEach((button) => button.addEventListener("click", () => openBasicTriage(app, selected, (triage) => {
+  document.querySelectorAll("[data-open-triage]").forEach((button) => button.addEventListener("click", () => openBasicTriage(app, selected, start, (triage) => {
     activeTriage = triage;
     renderList();
   })));
 }
 
-function openBasicTriage(app, hospital, onTriage) {
+function openBasicTriage(app, hospital, startPoint, onTriage) {
+  const locked = isErAdmissionLocked(hospital);
+  const detected = areaService.detectArea(startPoint?.lat, startPoint?.lng, startPoint?.name);
   app.openModal(`
     <div class="modal-backdrop">
       <section class="panel triage-modal">
         <div class="panel-header"><h2>Basic Patient Triage</h2><button type="button" class="secondary-button" data-close-modal>Close</button></div>
         <form id="basicTriageForm" class="panel-body">
+          ${locked ? `<div class="diversion-warning" style="margin-bottom:12px"><strong>ER Admission Locked:</strong> ${securityService.sanitize(hospital.name)} is at full ER capacity (0 beds). Select an accepting hospital before submitting an ER pre-arrival packet.</div>` : ""}
           <div class="field-grid">
             <div class="field"><label>Age (years)</label><input name="age" type="number" min="0" max="120" required></div>
             <div class="field"><label>Sex</label><select name="sex"><option>Prefer not to state</option><option>Female</option><option>Male</option><option>Other</option></select></div>
@@ -626,11 +643,12 @@ function openBasicTriage(app, hospital, onTriage) {
             <div class="field full"><label>Chief complaint</label><select name="complaint">${COMPLAINTS.map((item) => `<option>${item}</option>`).join("")}</select></div>
             <div class="field"><label>Pain scale (1–10)</label><input name="pain" type="number" min="1" max="10" value="1"></div>
             <div class="field"><label>Consciousness (AVPU)</label><select name="avpu"><option>Alert</option><option>Voice</option><option>Pain</option><option>Unresponsive</option></select></div>
+            <div class="field full"><label>Detected response area (Valenzuela City)</label><input name="responseArea" value="${securityService.sanitize(detected.area)}" readonly></div>
             <div class="field full"><label>Chief complaint notes (do not include name, ID, or address)</label><textarea name="notes" rows="3" maxlength="500" placeholder="Brief symptoms or relevant details"></textarea></div>
             <div class="field full"><label>Target facility</label><input value="${securityService.sanitize(hospital.name)}" readonly></div>
           </div>
           <p class="notice" style="margin:12px 0">This prototype does not provide medical advice or clinical triage decisions. For emergencies, contact local emergency services.</p>
-          <button class="primary-button" type="submit">Send pre-arrival packet</button>
+          <button class="primary-button" type="submit" ${locked ? "disabled" : ""}>${locked ? "ER Admission Locked" : "Send pre-arrival packet"}</button>
         </form>
       </section>
     </div>
@@ -646,6 +664,10 @@ function openBasicTriage(app, hospital, onTriage) {
   form.elements.height.addEventListener("input", updateBmi);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (isErAdmissionLocked(hospital)) {
+      app.toast(`${hospital.name} ER admission is locked. Please choose an open facility.`);
+      return;
+    }
     const data = Object.fromEntries(new FormData(form));
     const specialty = complaintSpecialty(data.complaint, data.age);
     const entry = {
@@ -653,6 +675,7 @@ function openBasicTriage(app, hospital, onTriage) {
       source: "Patient",
       hospitalId: hospital.id,
       hospitalName: hospital.name,
+      responseArea: detected.area,
       age: Number(data.age),
       sex: data.sex,
       weightKg: data.weight ? Number(data.weight) : null,
@@ -672,8 +695,17 @@ function openBasicTriage(app, hospital, onTriage) {
       app.toast("Unable to save this packet in local storage. Please check browser storage availability.");
       return;
     }
+    storageService.addAreaLog({
+      area: detected.area,
+      eventType: "PATIENT_TRIAGE",
+      actor: "patient",
+      facilityName: hospital.name,
+      detail: `${entry.id} (${data.complaint})`,
+      lat: startPoint?.lat ?? null,
+      lng: startPoint?.lng ?? null
+    });
     onTriage({ specialty });
-    securityService.audit("TRIAGE_SUBMITTED", "patient", `${entry.id} submitted for ${hospital.name}`);
+    securityService.audit("TRIAGE_SUBMITTED", "patient", `${entry.id} submitted from ${detected.area} for ${hospital.name}`);
     app.closeModal();
     app.toast(`${entry.id} sent to ${hospital.name}.`);
   });

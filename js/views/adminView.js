@@ -1,6 +1,8 @@
 import { icon, mobileIcon } from "../../assets/icons.js";
+import { isErAdmissionLocked } from "../data/hospitals.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { areaService } from "../services/areaService.js";
 
 export function renderAdmin() {
   return `
@@ -74,7 +76,8 @@ function triageView(app) {
         <div class="panel-header"><h2>Inbound Patient Anticipation & Triage Feed</h2><span class="status-badge moderate">${records.length} records</span></div>
         <div class="panel-body triage-feed">${records.length ? records.map((record) => `
           <div class="feed-row">
-            <div class="feed-content"><strong>${securityService.sanitize(record.id)}</strong><small>${securityService.sanitize(record.source)} · ${securityService.sanitize(record.hospitalName)}</small><small>${securityService.sanitize(record.complaint || "Triage")} · ${securityService.sanitize(record.severity || "Not specified")}${liveEta(record) != null ? ` · ETA ${liveEta(record)} min` : ""}</small>
+            <div class="feed-content"><strong>${securityService.sanitize(record.id)}</strong><small>${securityService.sanitize(record.source)} · ${securityService.sanitize(record.hospitalName)}${record.responseArea ? ` · Area: ${securityService.sanitize(record.responseArea)}` : ""}</small><small>${securityService.sanitize(record.complaint || "Triage")} · ${securityService.sanitize(record.severity || "Not specified")}${liveEta(record) != null ? ` · ETA ${liveEta(record)} min` : ""}</small>
+              ${record.mortalityRisk ? `<small><strong>Mortality risk:</strong> <span class="status-badge ${record.mortalityRisk.badgeClass}">${securityService.sanitize(record.mortalityRisk.tier)} (Score ${record.mortalityRisk.score})</span>${record.mortalityRisk.triggers?.length ? ` · ${securityService.sanitize(record.mortalityRisk.triggers.join(", "))}` : ""}</small>` : ""}
               <small>${record.age !== undefined ? `${record.age}y · ${securityService.sanitize(record.sex || "Sex not provided")} · ` : ""}${record.pain ? `Pain ${record.pain}/10 · ` : ""}${record.avpu ? `AVPU ${securityService.sanitize(record.avpu)}` : ""}</small>
               <small>${record.bp ? `BP ${securityService.sanitize(record.bp)} · ` : ""}${record.hr ? `HR ${record.hr} · ` : ""}${record.rr ? `RR ${record.rr} · ` : ""}${record.spo2 ? `SpO₂ ${record.spo2}% · ` : ""}${record.temperatureC ? `Temp ${record.temperatureC}°C · ` : ""}${record.gcs ? `GCS ${record.gcs}` : ""}</small>
               ${record.preHospitalInterventions ? `<small>Interventions: ${securityService.sanitize(record.preHospitalInterventions)}</small>` : ""}
@@ -98,6 +101,13 @@ function triageView(app) {
             const count = records.filter((record) => new Date(record.createdAt).getHours() === hour).length;
             return `<div class="shift-column"><span>${count || ""}</span><div style="height:${Math.max(3, Math.round((count / maxHourCount) * 100))}%"></div><small>${String(hour).padStart(2, "0")}:00</small></div>`;
           }).join("")}</div>
+          <h3 class="chart-heading">Area-based emergency detection</h3>
+          <div class="area-hotspots">${(() => {
+            const hotspots = areaService.getAreaHotspots(storageService.getTriage(), storageService.getAreaLogs(), liveTransport);
+            return hotspots.length
+              ? hotspots.slice(0, 5).map((item) => `<div class="session-row" style="margin-bottom:6px"><span><strong>${securityService.sanitize(item.area)}</strong> <small>(${item.active} active · ${item.total} logged)</small></span><span class="status-badge ${item.level === "Elevated" ? "full" : "available"}">${item.level}</span></div>`).join("")
+              : `<p style="margin:6px 0 10px;color:var(--slate);font-size:13px">No active response areas detected yet.</p>`;
+          })()}</div>
           <p>Select an inbound record to prepare a bed or mark arrival.</p><button type="button" class="danger-button" data-admin-divert>Divert / Flag Selected Facility</button>
         </div>
       </div>
@@ -117,12 +127,16 @@ function apiView(app) {
       category: h.category,
       type: h.type,
       address: h.address,
+      barangay: h.barangay,
       lat: h.lat,
       lng: h.lng,
       status: h.status,
+      erLocked: isErAdmissionLocked(h),
       erBeds: { available: h.available, total: h.total },
       specialties: h.specialties,
       specialtyAvailability: h.specialtyAvailability,
+      diagnostics: h.diagnostics || [],
+      diagnosticAvailability: h.diagnosticAvailability || {},
       lastUpdated: h.lastUpdated
     }))
   };
@@ -136,15 +150,28 @@ function apiView(app) {
 
 function auditView() {
   const audit = storageService.getAudit();
+  const areaLogs = storageService.getAreaLogs();
   return `
-    <div class="panel">
-      <div class="panel-header"><h2>Access & Compliance Audit Log</h2><span class="status-badge available">${audit.length} entries</span></div>
-      <div class="panel-body">
-        <div class="table-scroll">
-          <table class="table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
-          <tbody>${audit.map((entry) => `<tr><td>${new Date(entry.timestamp).toLocaleString()}</td><td>${entry.actor}</td><td>${entry.action}</td><td>${entry.detail}</td></tr>`).join("")}</tbody></table>
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-header"><h2>Access & Compliance Audit Log</h2><span class="status-badge available">${audit.length} entries</span></div>
+        <div class="panel-body">
+          <div class="table-scroll">
+            <table class="table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
+            <tbody>${audit.map((entry) => `<tr><td>${new Date(entry.timestamp).toLocaleString()}</td><td>${entry.actor}</td><td>${entry.action}</td><td>${entry.detail}</td></tr>`).join("")}</tbody></table>
+          </div>
+          ${!audit.length ? "<p>No audit entries yet.</p>" : ""}
         </div>
-        ${!audit.length ? "<p>No audit entries yet.</p>" : ""}
+      </div>
+      <div class="panel">
+        <div class="panel-header"><h2>Emergency Response Area Log</h2><span class="status-badge moderate">${areaLogs.length} areas</span></div>
+        <div class="panel-body">
+          <div class="table-scroll">
+            <table class="table"><thead><tr><th>Timestamp</th><th>Area</th><th>Event</th><th>Detail</th></tr></thead>
+            <tbody>${areaLogs.map((entry) => `<tr><td>${new Date(entry.timestamp).toLocaleString()}</td><td><strong>${securityService.sanitize(entry.area)}</strong></td><td>${securityService.sanitize(entry.eventType)}</td><td>${securityService.sanitize(entry.detail)}</td></tr>`).join("")}</tbody></table>
+          </div>
+          ${!areaLogs.length ? "<p>No response areas logged yet.</p>" : ""}
+        </div>
       </div>
     </div>`;
 }
@@ -191,12 +218,16 @@ function bindCapacity(app) {
 
   function renderForm() {
     const hospital = storageService.getHospitals().find((item) => item.id === select.value);
+    const locked = isErAdmissionLocked(hospital);
     host.innerHTML = `
       <div class="capacity-control">
+        ${locked ? `<div class="diversion-warning"><strong>ER Admission Locked (Full Capacity)</strong><br>New ER admissions and ambulance dispatches are locked. Independent diagnostic services below can still remain open.</div>` : ""}
         <div class="field"><label for="quickStatus">Facility status</label><select id="quickStatus"><option ${hospital.status === "Available" ? "selected" : ""}>Available</option><option ${hospital.status === "Moderate" ? "selected" : ""}>Moderate</option><option ${hospital.status === "Full / Diverting" ? "selected" : ""}>Full / Diverting</option></select></div>
         <div class="bed-counter"><div><strong>Available ER beds</strong><small>of ${hospital.total} listed beds</small></div><div class="bed-counter-actions"><button type="button" class="secondary-button" data-bed-change="-1" aria-label="Decrease available beds"><span class="bed-counter-symbol">−</span><span class="bed-counter-mobile-icon">${mobileIcon("minus", 18)}</span></button><strong>${hospital.available}</strong><button type="button" class="secondary-button" data-bed-change="1" aria-label="Increase available beds"><span class="bed-counter-symbol">+</span><span class="bed-counter-mobile-icon">${mobileIcon("plus", 18)}</span></button></div></div>
         <h3 class="chart-heading">Specialty availability</h3>
         <div class="specialty-switches">${hospital.specialties.map((specialty) => `<label><input type="checkbox" data-specialty="${securityService.sanitize(specialty)}" ${hospital.specialtyAvailability?.[specialty] !== false ? "checked" : ""}><span>${securityService.sanitize(specialty)}</span></label>`).join("")}</div>
+        <h3 class="chart-heading">Diagnostic & equipment availability <small style="font-weight:500;color:var(--slate)">(independent of ER beds)</small></h3>
+        <div class="specialty-switches">${(hospital.diagnostics || []).map((diag) => `<label><input type="checkbox" data-diagnostic="${securityService.sanitize(diag)}" ${hospital.diagnosticAvailability?.[diag] !== false ? "checked" : ""}><span>${securityService.sanitize(diag)}</span></label>`).join("")}</div>
         <small>Last updated ${new Date(hospital.lastUpdated).toLocaleString()}</small>
       </div>`;
   }
@@ -218,11 +249,18 @@ function bindCapacity(app) {
   select.addEventListener("change", renderForm);
   host.addEventListener("change", (event) => {
     if (event.target.id === "quickStatus") {
-      updateFacility({ status: event.target.value }, "FACILITY_STATUS_UPDATED", event.target.value);
+      const nextStatus = event.target.value;
+      const hospital = storageService.getHospitals().find((item) => item.id === select.value);
+      const nextAvailable = nextStatus === "Full / Diverting" ? 0 : (hospital?.available === 0 ? 1 : hospital?.available);
+      updateFacility({ status: nextStatus, available: nextAvailable, erLocked: nextStatus === "Full / Diverting" || nextAvailable === 0 }, "FACILITY_STATUS_UPDATED", nextStatus);
     } else if (event.target.matches("[data-specialty]")) {
       const hospital = storageService.getHospitals().find((item) => item.id === select.value);
       const specialtyAvailability = { ...(hospital.specialtyAvailability || {}), [event.target.dataset.specialty]: event.target.checked };
       updateFacility({ specialtyAvailability }, "SPECIALTY_AVAILABILITY_UPDATED", `${event.target.dataset.specialty}: ${event.target.checked ? "available" : "unavailable"}`);
+    } else if (event.target.matches("[data-diagnostic]")) {
+      const hospital = storageService.getHospitals().find((item) => item.id === select.value);
+      const diagnosticAvailability = { ...(hospital.diagnosticAvailability || {}), [event.target.dataset.diagnostic]: event.target.checked };
+      updateFacility({ diagnosticAvailability }, "DIAGNOSTIC_AVAILABILITY_UPDATED", `${event.target.dataset.diagnostic}: ${event.target.checked ? "available" : "unavailable"}`);
     }
   });
   host.addEventListener("click", (event) => {

@@ -1,7 +1,10 @@
 import { icon, mobileIcon } from "../../assets/icons.js";
+import { isErAdmissionLocked } from "../data/hospitals.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { areaService } from "../services/areaService.js";
+import { riskService } from "../services/riskService.js";
 import { VoiceNavigator, isArriveStep, resolveStepIndexByProgress } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
@@ -59,6 +62,7 @@ export function renderRescue() {
         <button type="button" id="useGps" class="secondary-button">${icon("map", 16)} Use GPS</button>
         <button type="button" id="trafficToggle" class="secondary-button">Traffic Overlay: On</button>
         <span id="trafficStatus" class="status-badge moderate">Offline Estimate</span>
+        <span id="rescueAreaBadge" class="status-badge available">Area: Karuhatan</span>
       </div>
       <div class="mobile-account-anchor" aria-label="Account options"></div>
       <div class="mobile-navigation-banner" id="mobileNavigationBanner" aria-live="polite" aria-hidden="true"></div>
@@ -146,14 +150,27 @@ export function initRescue(app) {
     return available[0] || null;
   }
 
+  function updateAreaBadge() {
+    const badge = document.querySelector("#rescueAreaBadge");
+    if (!badge) return;
+    const detected = areaService.detectArea(start?.lat, start?.lng, start?.name);
+    const hotspots = areaService.getAreaHotspots(storageService.getTriage(), storageService.getAreaLogs(), storageService.getTransport());
+    const areaStat = hotspots.find((item) => item.area === detected.area);
+    const isElevated = areaStat?.level === "Elevated";
+    badge.className = `status-badge ${isElevated ? "full" : "available"}`;
+    badge.textContent = `Area: ${detected.area}${areaStat ? ` (${areaStat.active} active · ${areaStat.level})` : ""}`;
+  }
+
   function setTransportStatus(status, force = false) {
     if (!force && status === "En Route" && Date.now() - lastTransportWriteAt < 10000) return;
     const previous = storageService.getTransport();
     const progress = mapService.currentNavigation?.progress || 0;
+    const detected = areaService.detectArea(start?.lat, start?.lng, start?.name);
     const saved = storageService.set(storageService.keys.transport, {
       ...(previous || {}),
       hospitalId: destination.id,
       hospitalName: destination.name,
+      responseArea: detected.area,
       triageId: activeTriageId || (previous?.hospitalId === destination.id ? previous.triageId : null),
       status,
       etaRemaining: routeResult ? Math.max(0, Math.ceil(routeResult.primary.eta * (1 - progress))) : null,
@@ -191,9 +208,10 @@ export function initRescue(app) {
 
   function routeActions() {
     const muted = voiceNavigator.isMuted();
+    const locked = isErAdmissionLocked(destination) && navigationState !== "running";
     return `
       <div class="navigation-controls">
-        <button type="button" class="primary-button" id="navigationToggle">${navigationState === "running" ? "Pause Navigation" : "Start Route"}</button>
+        <button type="button" class="primary-button" id="navigationToggle" ${locked ? "disabled title=\"ER admission locked at full capacity\"" : ""}>${navigationState === "running" ? "Pause Navigation" : locked ? "ER Locked" : "Start Route"}</button>
         <button type="button" class="secondary-button" id="stepForward">Step Forward</button>
         <button type="button" class="secondary-button" id="resetRoute">${navigationState === "running" || mapService.isNavigating ? "End Route" : "Reset Route"}</button>
         <button type="button" class="secondary-button voice-mute-inline ${muted ? "is-muted" : ""}" id="voiceMuteToggle" data-voice-mute aria-label="${muted ? "Unmute" : "Mute"} voice navigation" aria-pressed="${muted}" title="${muted ? "Voice muted" : "Voice navigation on"}">${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span></button>
@@ -223,13 +241,14 @@ export function initRescue(app) {
       .map((hospital) => ({ hospital, route: mapService.route(start, hospital).primary }))
       .sort((a, b) => a.route.eta - b.route.eta);
     const recommended = acceptingRoutes[0];
-    const isFull = destination.available <= 0 || destination.status === "Full / Diverting";
+    const isFull = isErAdmissionLocked(destination);
+    updateAreaBadge();
 
     panel.innerHTML = `
       <div class="field"><label for="rescueDestination">Destination hospital</label>
         <select id="rescueDestination">${facilities.map((hospital) => `<option value="${hospital.id}" ${hospital.id === destination.id ? "selected" : ""}>${hospital.name} — ${hospital.available}/${hospital.total} beds · ${hospital.status}</option>`).join("")}</select>
       </div>
-      ${isFull ? `<div class="diversion-warning"><strong>DIVERSION ALERT</strong><br>${destination.name} is Full / Diverting. ${recommended && recommended.hospital.id !== destination.id ? `Nearest open facility: <button type="button" class="link-button" id="chooseRecommendation">${recommended.hospital.name} (${recommended.route.eta} min)</button>` : "No open alternatives."}</div>` : ""}
+      ${isFull ? `<div class="diversion-warning"><strong>ER ADMISSION LOCKED · DIVERSION ALERT</strong><br>${destination.name} is at full ER capacity (0 beds). ER admissions &amp; dispatches are locked. ${recommended && recommended.hospital.id !== destination.id ? `Nearest open facility: <button type="button" class="link-button" id="chooseRecommendation">${recommended.hospital.name} (${recommended.route.eta} min)</button>` : "No open alternatives."}</div>` : ""}
       ${routeResult?.rerouted ? `<div class="reroute-pill" style="margin-top:10px">Redirected: ${securityService.sanitize(routeResult.rerouteReason)}</div>` : ""}
       ${routeResult ? `
         <div class="route-option recommended-route">
@@ -320,7 +339,9 @@ export function initRescue(app) {
     mobileRouteSummary.querySelector("[data-route-minutes]").textContent = `${remainingMinutes} min`;
     mobileRouteSummary.querySelector("[data-route-distance]").textContent = `${remainingDistance.toFixed(1)} km`;
     const toggle = mobileRouteSummary.querySelector("#mobileRouteToggle");
-    const actionLabel = navigationState === "running" ? "End Route" : "Start Route";
+    const locked = isErAdmissionLocked(destination) && navigationState !== "running";
+    const actionLabel = navigationState === "running" ? "End Route" : locked ? "ER Locked" : "Start Route";
+    toggle.disabled = locked;
     toggle.querySelector("[data-route-toggle-label]").textContent = actionLabel;
     toggle.setAttribute("aria-label", `${actionLabel} to ${destination.name}`);
     mobileRouteSummary.classList.remove("is-hidden");
@@ -470,6 +491,10 @@ export function initRescue(app) {
 
   function toggleNavigation() {
     if (!routeResult) return;
+    if (navigationState !== "running" && isErAdmissionLocked(destination)) {
+      app.toast(`${destination.name} ER admission is locked at full capacity. Select an accepting hospital.`);
+      return;
+    }
     if (navigationState === "running") {
       pauseNavigation();
       voiceNavigator.cancel();
@@ -486,7 +511,17 @@ export function initRescue(app) {
       stepIndex = 0;
     }
     setTransportStatus(transportStatuses[1]);
-    securityService.audit("NAVIGATION_STARTED", "rescue", `${destination.name}, ${routeResult.primary.distanceKm} km`);
+    const detectedArea = areaService.detectArea(start?.lat, start?.lng, start?.name);
+    storageService.addAreaLog({
+      area: detectedArea.area,
+      eventType: "DISPATCH_STARTED",
+      actor: "rescue",
+      facilityName: destination.name,
+      detail: `Ambulance dispatched from ${detectedArea.area} to ${destination.name}`,
+      lat: start?.lat ?? null,
+      lng: start?.lng ?? null
+    });
+    securityService.audit("NAVIGATION_STARTED", "rescue", `${destination.name} from ${detectedArea.area}, ${routeResult.primary.distanceKm} km`);
     const prior = mapService.currentNavigation?.progress || 0;
     const increment = 1 / 28;
     if (prior === 0) mapService.updateProgress(0.005);
@@ -573,7 +608,7 @@ export function initRescue(app) {
     renderRoute();
   });
   document.querySelectorAll("[data-open-advanced]").forEach((button) => button.addEventListener("click", () =>
-    openAdvanced(app, destination, routeResult?.primary.eta, (entry) => {
+    openAdvanced(app, destination, start, routeResult?.primary.eta, (entry) => {
       activeTriageId = entry.id;
       setTransportStatus("En Route", true);
     })));
@@ -605,12 +640,15 @@ export function initRescue(app) {
   }
 }
 
-function openAdvanced(app, hospital, routeEta, onSubmitted) {
+function openAdvanced(app, hospital, startPoint, routeEta, onSubmitted) {
+  const locked = isErAdmissionLocked(hospital);
+  const detected = areaService.detectArea(startPoint?.lat, startPoint?.lng, startPoint?.name);
   app.openModal(`
     <div class="modal-backdrop">
       <section class="panel triage-modal">
         <div class="panel-header"><h2>Advanced Pre-Arrival Digital Triage</h2><button type="button" class="secondary-button" data-close-modal>Close</button></div>
         <form id="advancedTriageForm" class="panel-body">
+          ${locked ? `<div class="diversion-warning" style="margin-bottom:12px"><strong>ER Admission Locked:</strong> ${securityService.sanitize(hospital.name)} is at full ER capacity. Select an open hospital before submitting an ER pre-arrival triage packet.</div>` : ""}
           <div class="field-grid">
             <div class="field"><label>Age (years)</label><input name="age" type="number" min="0" max="120" required></div>
             <div class="field"><label>Sex</label><select name="sex"><option>Prefer not to state</option><option>Female</option><option>Male</option><option>Other</option></select></div>
@@ -626,24 +664,67 @@ function openAdvanced(app, hospital, routeEta, onSubmitted) {
             <div class="field"><label>Temperature (°C)</label><input name="temperature" type="number" min="25" max="45" step="0.1" required></div>
             <div class="field"><label>Glasgow Coma Scale (3–15)</label><input name="gcs" type="number" min="3" max="15" required></div>
             <div class="field"><label>ESI / acuity level</label><select name="esi"><option value="1">Level 1 · Resuscitation</option><option value="2">Level 2 · Emergent</option><option value="3" selected>Level 3 · Urgent</option><option value="4">Level 4 · Less urgent</option><option value="5">Level 5 · Non-urgent</option></select></div>
+            <div class="field"><label>Response area (Valenzuela)</label><input name="responseArea" value="${securityService.sanitize(detected.area)}" readonly></div>
+            <div class="field full" id="mortalityRiskPreview" style="padding:10px 12px;border:1px solid var(--border-light);border-radius:8px;background:var(--surface)">
+              <div class="session-row"><strong>Mortality / Fatality Risk Assessment</strong><span class="status-badge available">Low Risk (Score 0)</span></div>
+              <small style="color:var(--slate)">Enter vitals and ESI level to compute real-time pre-hospital mortality risk.</small>
+            </div>
             <div class="field full"><label>Pre-hospital interventions</label><textarea name="interventions" maxlength="500" rows="2" placeholder="Interventions performed"></textarea></div>
             <div class="field full"><label>Clinical handoff notes (no name, ID, or address)</label><textarea name="notes" maxlength="1000" rows="3" placeholder="Relevant clinical handoff details"></textarea></div>
             <div class="field full"><label>Target facility</label><input value="${securityService.sanitize(hospital.name)}" readonly></div>
           </div>
-          <p class="notice" style="margin:12px 0">This prototype stores handoff data in this browser's local storage. Do not include patient identifiers. ESI and vitals are recorded as supplied; no clinical scoring or advice is provided.</p>
-          <button class="primary-button" type="submit">Submit pre-arrival triage</button>
+          <p class="notice" style="margin:12px 0">This prototype stores handoff data in this browser's local storage. Do not include patient identifiers.</p>
+          <button class="primary-button" type="submit" ${locked ? "disabled" : ""}>${locked ? "ER Admission Locked" : "Submit pre-arrival triage"}</button>
         </form>
       </section>
     </div>
   `);
-  document.querySelector("#advancedTriageForm").addEventListener("submit", (event) => {
+  const form = document.querySelector("#advancedTriageForm");
+  const riskPreview = document.querySelector("#mortalityRiskPreview");
+  const updateRiskPreview = () => {
+    const data = Object.fromEntries(new FormData(form));
+    const assessment = riskService.assessMortalityRisk({
+      age: data.age,
+      bp: data.bp,
+      hr: data.hr,
+      rr: data.rr,
+      spo2: data.spo2,
+      temperatureC: data.temperature,
+      gcs: data.gcs,
+      avpu: data.avpu,
+      esi: data.esi
+    });
+    riskPreview.innerHTML = `
+      <div class="session-row"><strong>Mortality / Fatality Risk Assessment</strong><span class="status-badge ${assessment.badgeClass}">${securityService.sanitize(assessment.tier)} (Score ${assessment.score})</span></div>
+      <small style="color:var(--slate)">${assessment.triggers.length ? `Triggers: ${securityService.sanitize(assessment.triggers.join(" · "))}` : "No critical vital-sign triggers detected."}</small>
+    `;
+  };
+  form.addEventListener("input", updateRiskPreview);
+  form.addEventListener("change", updateRiskPreview);
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (isErAdmissionLocked(hospital)) {
+      app.toast(`${hospital.name} ER admission is locked. Select an accepting facility.`);
+      return;
+    }
     const data = Object.fromEntries(new FormData(event.currentTarget));
+    const mortalityRisk = riskService.assessMortalityRisk({
+      age: data.age,
+      bp: data.bp,
+      hr: data.hr,
+      rr: data.rr,
+      spo2: data.spo2,
+      temperatureC: data.temperature,
+      gcs: data.gcs,
+      avpu: data.avpu,
+      esi: data.esi
+    });
     const entry = {
       id: securityService.transactionNumber(),
       source: "Ambulance",
       hospitalId: hospital.id,
       hospitalName: hospital.name,
+      responseArea: detected.area,
       age: safeNumber(data.age),
       sex: data.sex,
       weightKg: data.weight ? safeNumber(data.weight) : null,
@@ -658,6 +739,7 @@ function openAdvanced(app, hospital, routeEta, onSubmitted) {
       temperatureC: safeNumber(data.temperature),
       gcs: safeNumber(data.gcs),
       esi: safeNumber(data.esi),
+      mortalityRisk,
       preHospitalInterventions: data.interventions.trim(),
       notes: data.notes.trim(),
       eta: safeNumber(routeEta),
@@ -669,9 +751,18 @@ function openAdvanced(app, hospital, routeEta, onSubmitted) {
       app.toast("Unable to save the triage packet in local storage.");
       return;
     }
+    storageService.addAreaLog({
+      area: detected.area,
+      eventType: "RESCUE_TRIAGE",
+      actor: "rescue",
+      facilityName: hospital.name,
+      detail: `${entry.id} · ${mortalityRisk.tier} (Score ${mortalityRisk.score})`,
+      lat: startPoint?.lat ?? null,
+      lng: startPoint?.lng ?? null
+    });
     onSubmitted?.(entry);
-    securityService.audit("ADVANCED_TRIAGE_SUBMITTED", "rescue", `${entry.id} sent to ${hospital.name}`);
+    securityService.audit("ADVANCED_TRIAGE_SUBMITTED", "rescue", `${entry.id} (${mortalityRisk.tier}) from ${detected.area} sent to ${hospital.name}`);
     app.closeModal();
-    app.toast(`${entry.id} submitted to ${hospital.name}.`);
+    app.toast(`${entry.id} (${mortalityRisk.tier}) submitted to ${hospital.name}.`);
   });
 }

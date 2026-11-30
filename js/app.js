@@ -20,11 +20,13 @@ class CareRouteApp {
     });
     observeSelectDropdowns();
     this.currentRole = null;
+    this.lastToastedNotificationId = null;
     this.bindGlobalEvents();
     this.initializeData();
     const savedMode = storageService.get(storageService.keys.mapMode, "auto");
     mapService.setMode(savedMode);
     setSelectDropdownValue(document.querySelector("#mapModeSelect"), mapService.mode);
+    this.updateNotificationBadge();
     this.restoreSession();
   }
 
@@ -37,6 +39,7 @@ class CareRouteApp {
   bindGlobalEvents() {
     document.querySelector("#brandButton").addEventListener("click", () => this.renderAuth());
     document.querySelector("#resetButton").addEventListener("click", () => this.resetDemoData());
+    document.querySelector("#notificationsButton").addEventListener("click", () => this.openNotificationsDrawer());
     document.querySelector("#auditButton").addEventListener("click", () => this.openAuditDrawer());
     document.querySelector("#signOutButton").addEventListener("click", () => this.signOut());
     this.mobileAccountButton.addEventListener("click", () => {
@@ -73,6 +76,16 @@ class CareRouteApp {
         window.dispatchEvent(new CustomEvent("careroute:data", { detail: { key: event.key } }));
       }
     });
+    window.addEventListener("careroute:data", (event) => {
+      if (event.detail?.key === storageService.keys.notifications) {
+        this.updateNotificationBadge();
+        const latest = storageService.getNotifications()[0];
+        if (latest && !latest.read && latest.id !== this.lastToastedNotificationId && this.currentRole) {
+          this.lastToastedNotificationId = latest.id;
+          this.toast(`${latest.title}: ${latest.message}`, { duration: 4800 });
+        }
+      }
+    });
   }
 
   moveMobileAccountControls(host) {
@@ -90,6 +103,7 @@ class CareRouteApp {
     document.querySelector("#signOutButton").classList.add("hidden");
     document.querySelector("#sessionLabel").classList.add("hidden");
     document.querySelector("#auditButton").classList.add("hidden");
+    document.querySelector("#notificationsButton").classList.add("hidden");
     this.main.innerHTML = renderAuth(this);
     initAuth((credentials) => this.login(credentials));
   }
@@ -152,7 +166,9 @@ class CareRouteApp {
     mapService.setMode(mode);
     setSelectDropdownValue(document.querySelector("#mapModeSelect"), mapService.mode);
     document.querySelector("#signOutButton").classList.remove("hidden");
+    document.querySelector("#notificationsButton").classList.remove("hidden");
     document.querySelector("#auditButton").classList.toggle("hidden", !securityService.can(role, "audit.view"));
+    this.updateNotificationBadge();
     const roleNames = { patient: "Patient / Public", rescue: "Ambulance / Rescue", admin: "Hospital Administrator" };
     document.querySelector("#sessionLabel").textContent = `${roleNames[role]} · ${session.facility || session.account}`;
     document.querySelector("#sessionLabel").classList.remove("hidden");
@@ -180,6 +196,48 @@ class CareRouteApp {
 
   closeModal() {
     this.modalRegion.innerHTML = "";
+  }
+
+  updateNotificationBadge() {
+    const badge = document.querySelector("#notificationBadge");
+    if (!badge) return;
+    const unread = storageService.getNotifications().filter((item) => !item.read).length;
+    badge.textContent = String(unread);
+    badge.classList.toggle("hidden", unread === 0);
+  }
+
+  openNotificationsDrawer() {
+    const items = storageService.getNotifications();
+    this.modalRegion.innerHTML = `
+      <div class="modal-backdrop drawer-backdrop">
+        <aside class="drawer">
+          <div class="session-row">
+            <h2>Capacity Status Notifications</h2>
+            <div style="display:flex;gap:8px">
+              <button type="button" class="secondary-button" id="markAlertsRead">Mark all read</button>
+              <button type="button" class="secondary-button" data-close-modal>Close</button>
+            </div>
+          </div>
+          <p class="notice">Automated alerts broadcast whenever a Valenzuela facility changes capacity status or triggers an ER admission lock.</p>
+          <div style="display:grid;gap:10px;margin-top:12px">
+            ${items.length ? items.map((item) => `
+              <div class="panel" style="padding:12px;border-left:4px solid var(--${item.severity === "full" ? "red" : item.severity === "available" ? "green" : "amber"})">
+                <div class="session-row">
+                  <strong>${securityService.sanitize(item.title)}</strong>
+                  <span class="status-badge ${item.severity === "full" ? "full" : item.severity === "available" ? "available" : "moderate"}">${item.read ? "Read" : "New"}</span>
+                </div>
+                <p style="margin:6px 0 4px;font-size:13px">${securityService.sanitize(item.message)}</p>
+                <small style="color:var(--slate)">${new Date(item.createdAt).toLocaleString()}</small>
+              </div>
+            `).join("") : "<p>No capacity notifications yet. Update bed counts in Hospital Command Center to trigger live alerts.</p>"}
+          </div>
+        </aside>
+      </div>`;
+    this.modalRegion.querySelector("[data-close-modal]")?.addEventListener("click", () => this.closeModal());
+    this.modalRegion.querySelector("#markAlertsRead")?.addEventListener("click", () => {
+      storageService.markNotificationsRead();
+      this.openNotificationsDrawer();
+    });
   }
 
   openAuditDrawer() {
