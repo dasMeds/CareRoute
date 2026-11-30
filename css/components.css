@@ -37,7 +37,7 @@
 .current-instruction { display: flex; gap: 10px; align-items: center; padding: 10px; background: #E0F2FE; border-radius: 8px; margin-top: 8px; }
 .current-instruction strong, .current-instruction small { display: block; }
 .current-instruction > div { min-width: 0; flex: 1 1 auto; overflow-wrap: break-word; }
-.current-instruction strong { min-width: 0; white-space: normal; word-break: normal; overflow-wrap: break-word; line-height: 1.4; }
+.current-instruction strong { min-width: 0; white-space: normal; word-break: normal; overflow-wrap: break-word; line-height: 1.4; font-weight: 750; }
 .current-instruction small { color: var(--slate); font-size: 10px; }
 .maneuver-icon { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--blue); color: white; font-size: 18px; flex: 0 0 auto; }
 .directions-list { max-height: 190px; overflow: auto; }
@@ -585,6 +585,7 @@
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
 }
 .select-dropdown { position: relative; display: block; width: var(--select-dropdown-width, 100%); min-width: 0; }
+.select-dropdown.is-open { z-index: 30; }
 .select-dropdown-trigger {
   display: flex;
   align-items: center;
@@ -647,6 +648,7 @@
   cursor: pointer;
   font-size: 13px;
   line-height: 1.35;
+  user-select: none;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 .select-dropdown-option:hover,
@@ -906,7 +908,8 @@
   border-radius: 50%;
   background: var(--blue);
   color: var(--white);
-  font-size: 15px;
+  font-size: 18px;
+  font-weight: 900;
   line-height: 1;
 }
 

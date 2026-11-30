@@ -19,6 +19,7 @@
 body {
   margin: 0;
   font-family: var(--font);
+  font-weight: 500;
   color: var(--navy);
   background: #EEF4F7;
   font-variant-numeric: tabular-nums;

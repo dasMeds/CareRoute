@@ -14,7 +14,14 @@ function refreshOptions(select, control) {
     if (option.disabled) item.setAttribute("aria-disabled", "true");
     item.textContent = option.textContent;
     item.addEventListener("pointerenter", () => control.setActive(index));
-    item.addEventListener("click", () => control.choose(index));
+    item.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.stopPropagation();
+    });
+    item.addEventListener("click", (event) => {
+      event.stopPropagation();
+      control.choose(index);
+    });
     menu.append(item);
   });
   triggerLabel.textContent = select.options[select.selectedIndex]?.textContent || "";
@@ -139,7 +146,7 @@ function enhanceSelect(select) {
   });
   wrapper.addEventListener("focusout", () => {
     window.setTimeout(() => {
-      if (!wrapper.contains(document.activeElement)) control.close();
+      if (document.activeElement !== document.body && !wrapper.contains(document.activeElement)) control.close();
     }, 0);
   });
 
