@@ -140,8 +140,10 @@ function auditView() {
     <div class="panel">
       <div class="panel-header"><h2>Access & Compliance Audit Log</h2><span class="status-badge available">${audit.length} entries</span></div>
       <div class="panel-body">
-        <table class="table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
-        <tbody>${audit.map((entry) => `<tr><td>${new Date(entry.timestamp).toLocaleString()}</td><td>${entry.actor}</td><td>${entry.action}</td><td>${entry.detail}</td></tr>`).join("")}</tbody></table>
+        <div class="table-scroll">
+          <table class="table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead>
+          <tbody>${audit.map((entry) => `<tr><td>${new Date(entry.timestamp).toLocaleString()}</td><td>${entry.actor}</td><td>${entry.action}</td><td>${entry.detail}</td></tr>`).join("")}</tbody></table>
+        </div>
         ${!audit.length ? "<p>No audit entries yet.</p>" : ""}
       </div>
     </div>`;
