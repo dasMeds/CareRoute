@@ -371,6 +371,7 @@ export function initRescue(app) {
   });
   const navRecenterPill = document.querySelector("#navRecenterPill");
   const syncRecenterPill = (isNavigating, isFollowingUser) => {
+    page.classList.toggle("is-navigating", Boolean(isNavigating));
     if (!navRecenterPill) return;
     const shouldShow = Boolean(isNavigating && !isFollowingUser);
     navRecenterPill.hidden = !shouldShow;

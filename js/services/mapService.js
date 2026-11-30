@@ -691,6 +691,8 @@ export const mapService = {
   isNavigating: false,
   isFollowingUser: true,
   lastCameraUpdateAt: 0,
+  cameraTransitionUntil: 0,
+  cameraBearingDeg: null,
   forceOffline: false,
   renderToken: 0,
   routeCalculationToken: 0,
@@ -754,9 +756,11 @@ export const mapService = {
         };
         this.liveGpsPosition = coords;
 
-        if (this.currentNavigation) {
+        const isSimulatedOrNavigating = Boolean(this.isNavigating || this.progressAnimation || (this.currentNavigation?.progress || 0) > 0);
+        const isDeviceMoving = Number.isFinite(Number(coords.speedMps)) && Number(coords.speedMps) > 0.5;
+        if (this.currentNavigation && !isSimulatedOrNavigating) {
           this.currentNavigation.start = { lat: coords.lat, lng: coords.lng };
-          if (this.currentNavigation.destination) {
+          if (this.currentNavigation.destination && isDeviceMoving) {
             const dest = this.currentNavigation.destination;
             const remainingKm = Math.max(0.05, distanceKm(coords, dest));
             const totalKm = Math.max(remainingKm, finite(this.currentNavigation.primary?.distanceKm, remainingKm));
@@ -942,6 +946,8 @@ export const mapService = {
     this.isNavigating = false;
     this.isFollowingUser = true;
     this.lastCameraUpdateAt = 0;
+    this.cameraTransitionUntil = 0;
+    this.cameraBearingDeg = null;
     this.mapStyleReady = false;
     this.activeCardHospital = null;
     if (this.map) {
@@ -1896,10 +1902,11 @@ out center tags;`;
       if (this.map !== activeMap) return;
       this.applyBaseStyleVisibility(activeMap);
     });
-    const handleManualCameraGesture = () => {
-      if (this.map !== activeMap) return;
+    const handleManualCameraGesture = (event) => {
+      if (this.map !== activeMap || !event?.originalEvent) return;
       if (this.isNavigating && this.isFollowingUser) {
         this.isFollowingUser = false;
+        this.cameraTransitionUntil = 0;
         this.emitNavigationFollowState();
       }
     };
@@ -2246,7 +2253,7 @@ out center tags;`;
     if (this.progressAnimation) cancelAnimationFrame(this.progressAnimation);
 
     const started = performance.now();
-    const duration = 850;
+    const duration = 1000;
     const animate = (now) => {
       const fraction = Math.min(1, (now - started) / duration);
       this.visualProgress = from + (target - from) * fraction;
@@ -2287,28 +2294,39 @@ out center tags;`;
     const points = this.currentNavigation?.primary?.points;
     const fallbackStart = this.currentNavigation?.start || this.options?.start || null;
     const destination = this.currentNavigation?.destination || this.options?.destination || null;
+    const progress = finite(this.visualProgress ?? this.currentNavigation?.progress, 0);
     const routePose = points?.length
-      ? this.positionAt(points, this.visualProgress ?? this.currentNavigation?.progress ?? 0)
+      ? this.positionAt(points, progress)
       : null;
 
-    const point = this.liveGpsPosition
-      ? { lat: this.liveGpsPosition.lat, lng: this.liveGpsPosition.lng }
-      : routePose || fallbackStart;
+    const useRoutePose = Boolean(routePose && (this.isNavigating || progress > 0));
+    const point = useRoutePose
+      ? { lat: routePose.lat, lng: routePose.lng }
+      : this.liveGpsPosition
+        ? { lat: this.liveGpsPosition.lat, lng: this.liveGpsPosition.lng }
+        : routePose || fallbackStart;
     if (!point) return null;
 
     const hasGpsHeading =
+      !useRoutePose &&
       this.liveGpsPosition?.heading !== null &&
       this.liveGpsPosition?.heading !== undefined &&
       Number.isFinite(Number(this.liveGpsPosition.heading)) &&
       Number(this.liveGpsPosition.speedMps ?? 1) > 0.5;
 
-    const rawBearing = hasGpsHeading
-      ? Number(this.liveGpsPosition.heading)
-      : routePose && Number.isFinite(routePose.bearingDeg)
+    const rawBearing = useRoutePose
+      ? Number.isFinite(routePose.bearingDeg)
         ? routePose.bearingDeg
         : destination
           ? computeBearingDeg(point, destination)
-          : 0;
+          : 0
+      : hasGpsHeading
+        ? Number(this.liveGpsPosition.heading)
+        : routePose && Number.isFinite(routePose.bearingDeg)
+          ? routePose.bearingDeg
+          : destination
+            ? computeBearingDeg(point, destination)
+            : 0;
 
     return { point, rawBearing };
   },
@@ -2316,24 +2334,62 @@ out center tags;`;
   followChaseCamera(point, bearingDeg, { duration = 300, force = false } = {}) {
     if (!this.map || !this.isNavigating || (!this.isFollowingUser && !force) || !point) return;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (!force && now - this.lastCameraUpdateAt < 240) return;
-    this.lastCameraUpdateAt = now;
+    const targetBearing = finite(bearingDeg, 0);
+    const padding = this.getNavigationCameraPadding();
 
-    this.map.easeTo?.({
-      center: toLngLat(point),
-      zoom: 17.5,
-      pitch: 60,
-      bearing: finite(bearingDeg, 0),
-      padding: this.getNavigationCameraPadding(),
-      duration,
-      essential: true
-    });
+    if (force) {
+      this.cameraBearingDeg = targetBearing;
+      this.cameraTransitionUntil = now + Math.max(0, finite(duration, 0));
+      this.lastCameraUpdateAt = now;
+      this.map.easeTo?.({
+        center: toLngLat(point),
+        zoom: 17.5,
+        pitch: 60,
+        bearing: targetBearing,
+        padding,
+        duration,
+        essential: true
+      });
+      return;
+    }
+
+    if (now < (this.cameraTransitionUntil || 0)) return;
+
+    if (this.cameraBearingDeg === null || !Number.isFinite(this.cameraBearingDeg)) {
+      this.cameraBearingDeg = targetBearing;
+    } else {
+      const delta = ((((targetBearing - this.cameraBearingDeg) % 360) + 540) % 360) - 180;
+      this.cameraBearingDeg += delta * 0.14;
+    }
+
+    this.lastCameraUpdateAt = now;
+    if (typeof this.map.jumpTo === "function") {
+      this.map.jumpTo({
+        center: toLngLat(point),
+        zoom: 17.5,
+        pitch: 60,
+        bearing: this.cameraBearingDeg,
+        padding
+      });
+    } else {
+      this.map.easeTo?.({
+        center: toLngLat(point),
+        zoom: 17.5,
+        pitch: 60,
+        bearing: this.cameraBearingDeg,
+        padding,
+        duration: 0,
+        essential: true
+      });
+    }
   },
 
   startNavigationCamera({ duration = 850 } = {}) {
     this.isNavigating = true;
     this.isFollowingUser = true;
     this.lastCameraUpdateAt = 0;
+    this.cameraTransitionUntil = 0;
+    this.cameraBearingDeg = null;
     this.closeHospitalCard();
     if (this.map && this.mapStyleReady) {
       this.applyBaseStyleVisibility(this.map);
@@ -2349,6 +2405,7 @@ out center tags;`;
     }
     this.isFollowingUser = true;
     this.lastCameraUpdateAt = 0;
+    this.cameraTransitionUntil = 0;
     const pose = this.getCurrentNavigationPose();
     if (pose) {
       this.followChaseCamera(pose.point, this.vehicleHeadingDeg ?? pose.rawBearing, {
@@ -2363,6 +2420,8 @@ out center tags;`;
     this.isNavigating = false;
     this.isFollowingUser = true;
     this.lastCameraUpdateAt = 0;
+    this.cameraTransitionUntil = 0;
+    this.cameraBearingDeg = null;
     this.updateMapVehicle();
     if (this.map) {
       this.map.easeTo?.({
