@@ -2,11 +2,49 @@ import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
-import { createVoiceSearchController } from "../services/voiceService.js";
+import { createVoiceSearchController, VoiceNavigator } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
 const COMPLAINTS = ["Chest pain", "Breathing difficulty", "Trauma / injury", "Fever / infection", "Neurologic concern", "Pregnancy / maternity", "Other"];
+
+const maneuverSvg = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+const MANEUVER_ICONS = Object.freeze({
+  straight: maneuverSvg('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'),
+  left: maneuverSvg('<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>'),
+  right: maneuverSvg('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>'),
+  slightLeft: maneuverSvg('<path d="M7 17V7h10"/><path d="M17 17 7 7"/>'),
+  slightRight: maneuverSvg('<path d="M7 7h10v10"/><path d="M7 17 17 7"/>'),
+  sharpLeft: maneuverSvg('<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'),
+  sharpRight: maneuverSvg('<polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>'),
+  uturn: maneuverSvg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H13"/>'),
+  roundabout: maneuverSvg('<path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.64 5.64A9 9 0 0 1 20 12"/><path d="M18.36 18.36A9 9 0 0 1 4 12"/>'),
+  merge: maneuverSvg('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9h0a3 3 0 0 0 3-3"/>'),
+  fork: maneuverSvg('<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-7"/><path d="m8 11 4 4 4-4"/>'),
+  arrive: maneuverSvg('<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>')
+});
+
+function maneuverIconMarkup(step) {
+  const maneuver = String(step?.maneuver || "").toLowerCase();
+  const type = String(step?.maneuverType || maneuver.split("-")[0] || "continue").toLowerCase();
+  const rawModifier = step?.maneuverModifier || (maneuver.startsWith("turn-") ? maneuver.slice(5) : "");
+  const modifier = String(rawModifier).replace(/-/g, " ").toLowerCase();
+  if (type === "arrive") return MANEUVER_ICONS.arrive;
+  if (["roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary"].includes(type)) return MANEUVER_ICONS.roundabout;
+  if (type === "merge") return MANEUVER_ICONS.merge;
+  if (type === "fork") return MANEUVER_ICONS.fork;
+  const modifierIcons = {
+    left: "left",
+    right: "right",
+    "slight left": "slightLeft",
+    "slight right": "slightRight",
+    "sharp left": "sharpLeft",
+    "sharp right": "sharpRight",
+    uturn: "uturn",
+    straight: "straight"
+  };
+  return MANEUVER_ICONS[modifierIcons[modifier]] || MANEUVER_ICONS.straight;
+}
 
 function complaintSpecialty(complaint, age) {
   if (complaint === "Chest pain") return "Cardiology";
@@ -48,6 +86,7 @@ export function renderPatient() {
         <div class="filter-select"><select id="patientStatus" aria-label="Filter by availability"><option value="">All availability</option><option>Available</option><option>Moderate</option><option>Full / Diverting</option></select></div>
         <div class="filter-select"><select id="patientSort" aria-label="Sort facilities"><option value="recommended">Recommended</option><option value="closest">Closest · fastest ETA</option><option value="least-occupied">Least occupied</option></select></div>
       </div>
+      <div class="mobile-navigation-banner" id="patientMobileBanner" aria-live="polite" aria-hidden="true"></div>
       <div class="toolbar map-workflow-bar">
         <label class="inline-field start-point-field" aria-label="Starting point">
           <span class="start-pin-icon" aria-hidden="true">${mobileIcon("map-pin", 16)}</span>
@@ -62,11 +101,24 @@ export function renderPatient() {
         </div>
         <aside class="panel route-panel">
           <button type="button" class="route-panel-handle" aria-label="Drag down to collapse route panel" aria-expanded="true"></button>
+          <div class="mobile-sheet-summary is-hidden" id="patientMobileRouteSummary">
+            <div class="mobile-route-metrics">
+              <div><small>ARRIVAL</small><strong data-patient-route-arrival>—</strong></div>
+              <div><small>MINUTES</small><strong data-patient-route-minutes>—</strong></div>
+              <div><small>DISTANCE</small><strong data-patient-route-distance>—</strong></div>
+            </div>
+            <div class="mobile-route-actions">
+              <button type="button" class="primary-button" id="patientMobileRouteToggle"><span data-patient-toggle-icon>${mobileIcon("navigation", 18)}</span><span data-patient-toggle-label>Start Navigation</span></button>
+              <button type="button" class="secondary-button" id="patientMobileSheetListToggle">${mobileIcon("route", 18)}<span>Facilities</span></button>
+            </div>
+          </div>
           <div class="panel-header"><h2>Facilities</h2><span id="patientCount" class="status-badge available">0 results</span></div>
           <div id="patientHospitalList" class="panel-body hospital-list"></div>
         </aside>
       </div>
+      <button type="button" class="nav-recenter-pill" id="patientNavRecenterPill" aria-label="Re-center navigation camera" hidden>${mobileIcon("locate-fixed", 16)}<span>Re-center</span></button>
       <div class="mobile-map-controls" role="group" aria-label="Map controls">
+        <button type="button" class="mobile-map-control voice-mute-button" id="patientVoiceMute" data-voice-mute aria-label="Mute voice navigation" aria-pressed="false" title="Voice navigation on">${mobileIcon("volume-2", 20)}</button>
         <button type="button" class="mobile-map-control" data-mobile-map-gps aria-label="Re-center on GPS location" title="Re-center GPS">${mobileIcon("locate-fixed", 20)}</button>
         <button type="button" class="mobile-map-control ${mapService.mapStyle === "satellite" ? "is-active" : ""}" data-mobile-map-layer aria-label="Switch map layer" aria-pressed="${mapService.mapStyle === "satellite"}" title="Map layer">${mobileIcon("layers", 20)}</button>
         <button type="button" class="mobile-map-control" data-mobile-sheet-toggle aria-label="Open facility overview" aria-expanded="false" title="Route overview">${mobileIcon("route", 20)}</button>
@@ -81,9 +133,20 @@ export function initPatient(app) {
   let start = mapService.startingPoints[0];
   let activeTriage = null;
   let routeRequest = 0;
+  let routeResult = null;
+  let timer = null;
+  let navigationState = "idle";
+  let stepIndex = 0;
+  let lastSpokenStepIndex = -1;
+  let arrivalSpoken = false;
+  let mobileBannerMarkup = "";
+  const voiceNavigator = new VoiceNavigator();
   const list = document.querySelector("#patientHospitalList");
   const map = document.querySelector("#patientMap");
   const routePreview = document.querySelector("#patientRoutePreview");
+  const mobileBanner = document.querySelector("#patientMobileBanner");
+  const mobileRouteSummary = document.querySelector("#patientMobileRouteSummary");
+  const navRecenterPill = document.querySelector("#patientNavRecenterPill");
   const routePanel = document.querySelector(".route-panel");
   const page = routePanel.closest(".page");
   const routePanelHandle = routePanel.querySelector(".route-panel-handle");
@@ -165,23 +228,238 @@ export function initPatient(app) {
     document.querySelector("#patientCount").textContent = `${results.length} results`;
   }
 
-  async function updateRoute(options = {}) {
-    const request = ++routeRequest;
-    const route = await mapService.calculateRoute(start, selected);
-    if (request !== routeRequest || !map.isConnected) return;
-    await mapService.render(map, { start, destination: selected, showCard: Boolean(options.showCard) });
-    if (request !== routeRequest) return;
+  function syncVoiceMuteButtons() {
+    const muted = voiceNavigator.isMuted();
+    const label = muted ? "Unmute voice navigation" : "Mute voice navigation";
+    const title = muted ? "Voice muted" : "Voice navigation on";
+    const mobileButton = document.querySelector("#patientVoiceMute");
+    if (mobileButton) {
+      mobileButton.innerHTML = mobileIcon(muted ? "volume-x" : "volume-2", 20);
+      mobileButton.classList.toggle("is-muted", muted);
+      mobileButton.setAttribute("aria-pressed", String(muted));
+      mobileButton.setAttribute("aria-label", label);
+      mobileButton.title = title;
+    }
+    const desktopButton = document.querySelector("#patientVoiceMuteDesktop");
+    if (desktopButton) {
+      desktopButton.innerHTML = `${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span>`;
+      desktopButton.classList.toggle("is-muted", muted);
+      desktopButton.setAttribute("aria-pressed", String(muted));
+      desktopButton.setAttribute("aria-label", label);
+      desktopButton.title = title;
+    }
+  }
+
+  function toggleVoiceMute() {
+    voiceNavigator.toggleMute();
+    syncVoiceMuteButtons();
+  }
+
+  function syncNavigationChrome(isNavigating, isFollowingUser) {
+    page.classList.toggle("is-navigating", Boolean(isNavigating));
+    if (!navRecenterPill) return;
+    const shouldShow = Boolean(isNavigating && !isFollowingUser);
+    navRecenterPill.hidden = !shouldShow;
+    navRecenterPill.classList.toggle("is-visible", shouldShow);
+  }
+
+  function renderMobileNavigationBanner() {
+    if (!mobileBanner) return;
+    if (navigationState !== "running" || !routeResult?.primary?.steps?.length) {
+      mobileBanner.classList.remove("is-visible");
+      mobileBanner.setAttribute("aria-hidden", "true");
+      if (mobileBannerMarkup) mobileBanner.innerHTML = "";
+      mobileBannerMarkup = "";
+      return;
+    }
+    const currentStep = routeResult.primary.steps[Math.min(stepIndex, routeResult.primary.steps.length - 1)];
+    const previewSteps = routeResult.primary.steps.slice(stepIndex + 1, stepIndex + 4);
+    const markup = `
+      <div class="mobile-next-step-main">
+        <span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(currentStep)}</span>
+        <div class="mobile-next-step-copy">
+          <small>NEXT STEP</small>
+          <strong>${securityService.sanitize(currentStep.instruction)}</strong>
+          <span>${securityService.sanitize(currentStep.road || "Valenzuela road")} · ${Number(currentStep.distanceKm || 0).toFixed(1)} km</span>
+        </div>
+        <button type="button" class="mobile-navigation-expand" data-patient-sheet-expand aria-label="Show facilities and route" aria-expanded="${String(!routePanel.classList.contains("is-collapsed"))}">${mobileIcon("chevron-up", 18)}</button>
+      </div>
+      <div class="mobile-maneuver-preview" aria-hidden="true">${previewSteps.map((step) => `<span class="maneuver-icon">${maneuverIconMarkup(step)}</span>`).join("")}</div>`;
+    if (markup !== mobileBannerMarkup) {
+      mobileBanner.innerHTML = markup;
+      mobileBannerMarkup = markup;
+    }
+    mobileBanner.classList.add("is-visible");
+    mobileBanner.setAttribute("aria-hidden", "false");
+  }
+
+  function renderMobileRouteSummary() {
+    if (!mobileRouteSummary) return;
+    if (!routeResult) {
+      mobileRouteSummary.classList.add("is-hidden");
+      return;
+    }
+    const progress = mapService.currentNavigation?.progress || 0;
+    const remainKm = Math.max(0, routeResult.primary.distanceKm * (1 - progress));
+    const remainEta = Math.max(0, Math.ceil(routeResult.primary.eta * (1 - progress)));
+    const arrival = new Date(Date.now() + remainEta * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    mobileRouteSummary.querySelector("[data-patient-route-arrival]").textContent = arrival;
+    mobileRouteSummary.querySelector("[data-patient-route-minutes]").textContent = `${remainEta}`;
+    mobileRouteSummary.querySelector("[data-patient-route-distance]").textContent = `${remainKm.toFixed(1)} km`;
+    const toggle = mobileRouteSummary.querySelector("#patientMobileRouteToggle");
+    const running = navigationState === "running";
+    toggle.className = running ? "danger-button" : "primary-button";
+    toggle.querySelector("[data-patient-toggle-icon]").innerHTML = mobileIcon(running ? "rotate-ccw" : "navigation", 18);
+    toggle.querySelector("[data-patient-toggle-label]").textContent = running ? "End Route" : "Start Navigation";
+    mobileRouteSummary.classList.remove("is-hidden");
+  }
+
+  function renderPatientRoutePreview() {
+    if (!routeResult) return;
+    const progress = mapService.currentNavigation?.progress || 0;
+    const remainKm = Math.max(0, routeResult.primary.distanceKm * (1 - progress));
+    const remainEta = Math.max(0, Math.ceil(routeResult.primary.eta * (1 - progress)));
+    const steps = routeResult.primary.steps || [];
+    const currentStep = steps[Math.min(stepIndex, Math.max(0, steps.length - 1))];
     const diversion = selected.available <= 0 || selected.status === "Full / Diverting";
     const closest = storageService.getHospitals().filter((hospital) => hospital.available > 0 && hospital.id !== selected.id)
       .sort((a, b) => getRoute(a).eta - getRoute(b).eta)[0];
+    const running = navigationState === "running";
+    const muted = voiceNavigator.isMuted();
+
     routePreview.innerHTML = `
       <div class="panel-body">
         ${diversion ? `<div class="diversion-warning"><strong>Facility is Full / Diverting.</strong> ${closest ? `Nearest accepting alternative: ${securityService.sanitize(closest.name)} (${getRoute(closest).eta} min).` : "No accepting alternatives are listed."}</div>` : ""}
-        <div class="session-row"><div><strong>Route to ${securityService.sanitize(selected.name)}</strong><small>${route.source === "OSRM" ? "OSRM street route" : "Offline Valenzuela road-grid estimate"}</small></div><span class="status-badge ${route.trafficMode === "live" ? "available" : "moderate"}">${route.trafficMode === "live" ? "Live Traffic Active" : "Offline Estimate"}</span></div>
-        <div class="grid-2 route-metrics" style="margin-top:8px"><div class="metric"><span>Distance</span><strong>${route.primary.distanceKm.toFixed(1)} km</strong></div><div class="metric"><span>ETA</span><strong>${route.primary.eta} min</strong></div></div>
-        <small class="traffic-note">${route.trafficMode === "live" ? "Traffic category estimated from current OSRM route duration; OSRM does not provide verified incidents." : "Traffic and route are estimates; offline mode uses time-of-day corridor telemetry."}</small>
-        <ol class="step-list">${route.primary.steps.slice(0, 3).map((step) => `<li>${securityService.sanitize(step.instruction)} · ${step.distanceKm.toFixed(1)} km</li>`).join("")}</ol>
+        <div class="session-row"><div><strong>Route to ${securityService.sanitize(selected.name)}</strong><small>${running ? "Turn-by-turn navigation active" : routeResult.source === "OSRM" ? "OSRM street route" : "Offline Valenzuela road-grid estimate"}</small></div><span class="status-badge ${routeResult.trafficMode === "live" ? "available" : "moderate"}">${routeResult.trafficMode === "live" ? "Live Traffic Active" : "Offline Estimate"}</span></div>
+        <div class="grid-2 route-metrics" style="margin-top:8px"><div class="metric"><span>Distance</span><strong>${remainKm.toFixed(1)} km</strong></div><div class="metric"><span>ETA</span><strong>${remainEta} min</strong></div></div>
+        ${running && currentStep ? `<div class="current-instruction"><span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(currentStep)}</span><div><small>NEXT STEP</small><strong>${securityService.sanitize(currentStep.instruction)}</strong><small>${securityService.sanitize(currentStep.road || "Valenzuela road")} · ${Number(currentStep.distanceKm || 0).toFixed(1)} km</small></div></div>` : ""}
+        <div class="navigation-controls">
+          <button type="button" class="${running ? "danger-button" : "primary-button"}" id="patientNavToggle">${running ? "End Route" : "Start Navigation"}</button>
+          <button type="button" class="secondary-button voice-mute-inline ${muted ? "is-muted" : ""}" id="patientVoiceMuteDesktop" data-voice-mute aria-label="${muted ? "Unmute" : "Mute"} voice navigation" aria-pressed="${muted}" title="${muted ? "Voice muted" : "Voice navigation on"}">${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span></button>
+        </div>
+        <small class="traffic-note">${routeResult.trafficMode === "live" ? "Traffic category estimated from current OSRM route duration; OSRM does not provide verified incidents." : "Traffic and route are estimates; offline mode uses time-of-day corridor telemetry."}</small>
+        <ol class="step-list">${steps.slice(0, 4).map((step, idx) => `<li class="${running && idx === stepIndex ? "current-step" : ""}">${securityService.sanitize(step.instruction)} · ${Number(step.distanceKm || 0).toFixed(1)} km</li>`).join("")}</ol>
       </div>`;
+
+    document.querySelector("#patientNavToggle")?.addEventListener("click", toggleNavigation);
+    document.querySelector("#patientVoiceMuteDesktop")?.addEventListener("click", toggleVoiceMute);
+    renderMobileNavigationBanner();
+    renderMobileRouteSummary();
+  }
+
+  function clearNavigationTimer() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+
+  function syncNavigationProgress() {
+    if (!routeResult) return;
+    const progress = mapService.currentNavigation?.progress || 0;
+    const steps = routeResult.primary.steps || [];
+    const stepsCount = Math.max(1, steps.length);
+    const previousStepIndex = stepIndex;
+    stepIndex = Math.min(stepsCount - 1, Math.floor(progress * stepsCount));
+    const direction = steps[stepIndex];
+
+    if (progress >= 1) {
+      navigationState = "complete";
+      clearNavigationTimer();
+      mapService.stopGpsTracking();
+      mapService.stopNavigationCamera({ fitOverview: true });
+      if (!arrivalSpoken) {
+        arrivalSpoken = true;
+        voiceNavigator.announceArrival(selected.name);
+      }
+      renderPatientRoutePreview();
+      return;
+    }
+
+    if (stepIndex !== previousStepIndex && stepIndex !== lastSpokenStepIndex && direction) {
+      lastSpokenStepIndex = stepIndex;
+      voiceNavigator.announceStep(direction);
+    }
+    renderPatientRoutePreview();
+  }
+
+  function stopNavigation({ fitOverview = true } = {}) {
+    clearNavigationTimer();
+    voiceNavigator.cancel();
+    mapService.stopGpsTracking();
+    navigationState = "idle";
+    stepIndex = 0;
+    lastSpokenStepIndex = -1;
+    arrivalSpoken = false;
+    mapService.updateProgress(0);
+    mapService.stopNavigationCamera({ fitOverview });
+    renderPatientRoutePreview();
+  }
+
+  function startNavigation() {
+    if (!routeResult) return;
+    navigationState = "running";
+    arrivalSpoken = false;
+    if (window.matchMedia("(max-width: 1023px)").matches) setRoutePanelCollapsed(true);
+    if ((mapService.currentNavigation?.progress || 0) >= 1) {
+      mapService.updateProgress(0);
+      stepIndex = 0;
+    }
+    const prior = mapService.currentNavigation?.progress || 0;
+    const increment = 1 / 28;
+    if (prior === 0) mapService.updateProgress(0.005);
+    const activeProgress = mapService.currentNavigation?.progress || 0;
+    const steps = routeResult.primary.steps || [];
+    stepIndex = Math.min(Math.max(0, steps.length - 1), Math.floor(activeProgress * Math.max(1, steps.length)));
+    lastSpokenStepIndex = stepIndex;
+    const remainingEta = Math.max(1, Math.ceil(routeResult.primary.eta * (1 - activeProgress)));
+    if (document.querySelector("#patientStart")?.value === "gps") {
+      mapService.startGpsTracking();
+    }
+    mapService.startNavigationCamera({ duration: 850 });
+    voiceNavigator.announceStart(selected.name, remainingEta, steps[stepIndex]);
+    renderPatientRoutePreview();
+
+    clearNavigationTimer();
+    timer = setInterval(() => {
+      if (!map.isConnected || app.currentRole !== "patient") {
+        clearNavigationTimer();
+        voiceNavigator.cancel();
+        mapService.stopGpsTracking();
+        mapService.stopNavigationCamera({ fitOverview: false });
+        return;
+      }
+      const progress = Math.min(1, (mapService.currentNavigation?.progress || 0) + increment);
+      mapService.updateProgress(progress);
+      syncNavigationProgress();
+    }, 1000);
+  }
+
+  function toggleNavigation() {
+    if (navigationState === "running") stopNavigation({ fitOverview: true });
+    else startNavigation();
+  }
+
+  async function updateRoute(options = {}) {
+    const request = ++routeRequest;
+    clearNavigationTimer();
+    voiceNavigator.cancel();
+    mapService.stopGpsTracking();
+    if (mapService.isNavigating) {
+      mapService.stopNavigationCamera({ fitOverview: false });
+    }
+    navigationState = "idle";
+    stepIndex = 0;
+    lastSpokenStepIndex = -1;
+    arrivalSpoken = false;
+
+    const route = await mapService.calculateRoute(start, selected);
+    if (request !== routeRequest || !map.isConnected) return;
+    if (!route.primary.steps?.length) {
+      route.primary.steps = [{ maneuver: "depart", instruction: "Proceed to the destination", road: "Local roads", distanceKm: route.primary.distanceKm }];
+    }
+    routeResult = route;
+    await mapService.render(map, { start, destination: selected, showCard: Boolean(options.showCard) });
+    if (request !== routeRequest) return;
+    renderPatientRoutePreview();
   }
 
   function selectStart(index) {
@@ -254,6 +532,27 @@ export function initPatient(app) {
     onUnsupported: (message) => app.toast(message),
     onError: (message) => app.toast(message)
   });
+  document.querySelector("#patientMobileRouteToggle")?.addEventListener("click", toggleNavigation);
+  document.querySelector("#patientMobileSheetListToggle")?.addEventListener("click", () => {
+    setRoutePanelCollapsed(false);
+  });
+  mobileBanner?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-patient-sheet-expand]")) setRoutePanelCollapsed(false);
+  });
+  navRecenterPill?.addEventListener("click", () => {
+    mapService.recenterChaseCamera();
+  });
+  const handlePatientNavigationFollow = (event) => {
+    if (!map.isConnected || app.currentRole !== "patient") {
+      window.removeEventListener("careroute:navigation-follow", handlePatientNavigationFollow);
+      return;
+    }
+    syncNavigationChrome(event.detail?.isNavigating, event.detail?.isFollowingUser);
+  };
+  window.addEventListener("careroute:navigation-follow", handlePatientNavigationFollow);
+  syncNavigationChrome(mapService.isNavigating, mapService.isFollowingUser);
+  document.querySelector("#patientVoiceMute")?.addEventListener("click", toggleVoiceMute);
+
   document.querySelector("[data-mobile-map-gps]").addEventListener("click", useGps);
   document.querySelector("[data-mobile-map-layer]").addEventListener("click", (event) => {
     const nextStyle = mapService.mapStyle === "satellite" ? "street" : "satellite";

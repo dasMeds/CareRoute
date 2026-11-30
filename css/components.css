@@ -3072,15 +3072,47 @@ input[type="search"]::-webkit-search-results-decoration {
 }
 
 @media (max-width: 1023px) {
-  .page[data-role-page="rescue"] .dispatch-toolbar {
+  .page[data-role-page="rescue"] .dispatch-toolbar,
+  .page[data-role-page="patient"] .filter-bar,
+  .page[data-role-page="patient"] .map-workflow-bar {
     transition: opacity 0.2s ease, transform 0.22s ease, visibility 0.2s ease;
   }
 
-  .page[data-role-page="rescue"].is-navigating .dispatch-toolbar {
+  .page[data-role-page="rescue"].is-navigating .dispatch-toolbar,
+  .page[data-role-page="patient"].is-navigating .map-workflow-bar {
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
     transform: translateY(8px);
+  }
+
+  .page[data-role-page="patient"].is-navigating .filter-bar {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(-10px);
+  }
+
+  .page[data-role-page="patient"] .mobile-navigation-banner {
+    right: 12px;
+  }
+
+  .page[data-role-page="patient"] .mobile-sheet-summary {
+    display: block;
+    flex: 0 0 auto;
+    padding: 4px 16px 12px;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+    background: #ffffff;
+  }
+
+  .page[data-role-page="patient"] .mobile-sheet-summary.is-hidden {
+    display: none;
+  }
+
+  .page[data-role-page="patient"].is-navigating .route-panel.is-collapsed > .panel-header,
+  .page[data-role-page="patient"].is-navigating .route-panel.is-collapsed #patientHospitalList {
+    visibility: hidden;
+    pointer-events: none;
   }
 }
 
