@@ -109,13 +109,8 @@ export function createVoiceSearchController({
       recognition.onerror = (event) => {
         const code = event?.error || "unknown";
         setListening(false);
-        if (code === "aborted") return;
         if (code === "not-allowed" || code === "service-not-allowed") {
           onError?.("Microphone access was blocked. Allow microphone permission to use voice search.");
-        } else if (code === "no-speech") {
-          onError?.("No speech detected. Try speaking the hospital or clinic name again.");
-        } else {
-          onError?.("Voice search could not capture audio. Please try again.");
         }
       };
 

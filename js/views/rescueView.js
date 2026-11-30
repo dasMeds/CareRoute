@@ -184,9 +184,8 @@ export function initRescue(app) {
   }
 
   function toggleVoiceMute() {
-    const muted = voiceNavigator.toggleMute();
+    voiceNavigator.toggleMute();
     syncVoiceMuteButtons();
-    app.toast(muted ? "Voice navigation muted." : "Voice navigation enabled.");
   }
 
   function routeActions() {
@@ -522,7 +521,6 @@ export function initRescue(app) {
       if (!Number.isFinite(start.lat) || !Number.isFinite(start.lng)) return app.toast("GPS returned invalid coordinates.");
       setSelectDropdownValue(document.querySelector("#rescueStart"), "gps");
       resetNavigation();
-      app.toast("GPS location acquired.");
       renderRoute();
     }, () => {
       const landmarkIndex = mapService.startingPoints.indexOf(start);

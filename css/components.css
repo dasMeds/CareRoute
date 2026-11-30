@@ -726,7 +726,7 @@
 .step-list li { counter-increment: step; display: grid; grid-template-columns: 24px 1fr; gap: 8px; margin: 8px 0; color: var(--slate); font-size: 12px; line-height: 1.45; }
 .step-list li::before { content: counter(step); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #E0F2FE; color: var(--blue-dark); font-weight: 800; }
 .diversion-warning { border: 1px solid #FECACA; background: #FEF2F2; color: #991B1B; border-radius: 8px; padding: 12px; margin-top: 10px; font-size: 12px; }
-.toast { min-width: 280px; max-width: 380px; background: var(--navy); color: var(--white); border-left: 4px solid var(--blue); border-radius: 7px; padding: 12px 14px; box-shadow: var(--shadow); font-size: 13px; }
+.toast { min-width: 240px; max-width: 380px; background: var(--navy); color: var(--white); border: 0; border-left: 4px solid var(--blue); border-radius: 8px; padding: 11px 14px; box-shadow: var(--shadow); font-size: 13px; text-align: left; cursor: pointer; }
 .triage-feed { display: grid; gap: 8px; }
 .feed-row { border: 1px solid var(--border-light); border-radius: 8px; padding: 10px; display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .feed-row strong { font-size: 13px; }
@@ -1257,7 +1257,8 @@
   }
 }
 
-.mobile-search-row { display: contents; }
+.mobile-search-row,
+.mobile-search-field { display: contents; }
 .mobile-search-icon,
 .mobile-search-clear,
 .mobile-account-button,
@@ -1292,9 +1293,9 @@
 
   body.map-experience-active .mobile-account-button {
     display: grid;
-    flex: 0 0 40px;
-    width: 40px;
-    height: 40px;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
     place-items: center;
     padding: 0;
     border: 1px solid rgba(15, 23, 42, 0.08);
@@ -1464,6 +1465,16 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    pointer-events: none;
+    animation: mobile-overlay-in 0.25s ease-out both;
+  }
+
+  .page[data-role-page="patient"] .mobile-search-field {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
     padding: 6px;
     border: 1px solid rgba(15, 23, 42, 0.08);
     border-radius: 16px;
@@ -1471,7 +1482,6 @@
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
     backdrop-filter: blur(12px);
     pointer-events: auto;
-    animation: mobile-overlay-in 0.25s ease-out both;
   }
 
   .page[data-role-page="patient"] .mobile-search-icon {
@@ -1518,25 +1528,23 @@
     box-shadow: none;
   }
 
-  .page[data-role-page="patient"] .mobile-search-row:focus-within {
+  .page[data-role-page="patient"] .mobile-search-field:focus-within {
     outline: 2px solid #38bdf8;
     outline-offset: 1px;
   }
 
   .page[data-role-page="patient"] .mobile-triage-button {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    min-height: 40px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 12px;
+    display: grid;
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid rgba(2, 132, 199, 0.12);
+    border-radius: 50%;
     background: #0284c7;
     color: #ffffff;
-    font-size: 12px;
-    font-weight: 700;
+    box-shadow: 0 6px 16px rgba(2, 132, 199, 0.24);
     pointer-events: auto;
     transition: transform 0.12s ease, background-color 0.18s ease;
   }
@@ -2181,5 +2189,32 @@ input[type="search"]::-webkit-search-results-decoration {
     flex: 1 1 auto;
     min-width: 0;
     width: 100%;
+  }
+
+  .toast-region {
+    left: 14px;
+    right: 14px;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    justify-items: center;
+    pointer-events: none;
+  }
+
+  .toast {
+    min-width: 0;
+    width: auto;
+    max-width: min(92vw, 340px);
+    padding: 9px 15px;
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    border-left-width: 1px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.94);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.24);
+    backdrop-filter: blur(10px);
+    pointer-events: auto;
   }
 }

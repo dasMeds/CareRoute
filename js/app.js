@@ -66,7 +66,6 @@ class CareRouteApp {
       mapService.setMode(event.target.value);
       storageService.set(storageService.keys.mapMode, mapService.mode);
       securityService.audit("MAP_MODE_CHANGED", this.currentRole || "public", mapService.mode);
-      this.toast(`Map mode set to ${event.target.options[event.target.selectedIndex].text}.`);
       if (this.currentRole) this.navigate(this.currentRole);
     });
     window.addEventListener("storage", (event) => {
@@ -218,13 +217,37 @@ class CareRouteApp {
     this.modalRegion.querySelector("[data-close-modal]").addEventListener("click", () => this.closeModal());
   }
 
-  toast(message) {
+  toast(message, options = {}) {
+    const text = String(message || "").trim();
     const region = document.querySelector("#toastRegion");
-    const toast = document.createElement("div");
+    if (!text || !region) return;
+    if (this._toastTimer) {
+      clearTimeout(this._toastTimer);
+      this._toastTimer = null;
+    }
+    region.innerHTML = "";
+    const isMobile = Boolean(
+      (typeof window !== "undefined" && window.matchMedia?.("(max-width: 1023px)").matches) ||
+      this.viewport === "mobile"
+    );
+    const duration = Number.isFinite(options.duration) ? options.duration : (isMobile ? 2600 : 3800);
+    const toast = document.createElement("button");
+    toast.type = "button";
     toast.className = "toast";
-    toast.textContent = message;
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-label", `${text} (Tap to dismiss)`);
+    toast.title = "Tap to dismiss";
+    toast.textContent = text;
+    const dismiss = () => {
+      if (this._toastTimer) {
+        clearTimeout(this._toastTimer);
+        this._toastTimer = null;
+      }
+      toast.remove();
+    };
+    toast.addEventListener("click", dismiss, { once: true });
     region.appendChild(toast);
-    setTimeout(() => toast.remove(), 4200);
+    this._toastTimer = setTimeout(dismiss, duration);
   }
 }
 

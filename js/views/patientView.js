@@ -29,11 +29,13 @@ export function renderPatient() {
       </div>
       <div class="filter-bar" aria-label="Facility filters">
         <div class="mobile-search-row">
-          <span class="mobile-search-icon">${mobileIcon("search", 18)}</span>
-          <input id="patientSearch" type="search" placeholder="Search facility, address, or specialty" aria-label="Search facilities">
-          <button type="button" class="mobile-search-clear" aria-label="Clear facility search" hidden>${mobileIcon("x", 16)}</button>
-          <button type="button" class="voice-search-button" id="patientVoiceSearch" data-voice-search aria-label="Voice search facilities" aria-pressed="false" title="Voice search">${mobileIcon("mic", 17)}</button>
-          <button type="button" class="mobile-triage-button" data-open-triage>${mobileIcon("shield", 18)}<span>Triage</span></button>
+          <div class="mobile-search-field">
+            <span class="mobile-search-icon">${mobileIcon("search", 18)}</span>
+            <input id="patientSearch" type="search" placeholder="Search facility, address, or specialty" aria-label="Search facilities">
+            <button type="button" class="mobile-search-clear" aria-label="Clear facility search" hidden>${mobileIcon("x", 16)}</button>
+            <button type="button" class="voice-search-button" id="patientVoiceSearch" data-voice-search aria-label="Voice search facilities" aria-pressed="false" title="Voice search">${mobileIcon("mic", 18)}</button>
+          </div>
+          <button type="button" class="mobile-triage-button" data-open-triage aria-label="Basic patient triage" title="Basic patient triage">${mobileIcon("shield-check", 20)}</button>
         </div>
         <div class="mobile-filter-pills" role="group" aria-label="Quick facility filters">
           <button type="button" class="mobile-filter-pill is-active" data-quick-filter="all" aria-pressed="true">All</button>
@@ -198,7 +200,6 @@ export function initPatient(app) {
       setSelectDropdownValue(document.querySelector("#patientStart"), "gps");
       renderList();
       updateRoute();
-      app.toast("Current location acquired.");
     }, () => {
       const landmarkIndex = mapService.startingPoints.indexOf(start);
       setSelectDropdownValue(document.querySelector("#patientStart"), String(landmarkIndex >= 0 ? landmarkIndex : 0));
@@ -248,9 +249,6 @@ export function initPatient(app) {
         applyQuickFilter(matchedFilter);
       } else {
         renderList();
-      }
-      if (transcript) {
-        app.toast(`Voice search: "${transcript}"`);
       }
     },
     onUnsupported: (message) => app.toast(message),
