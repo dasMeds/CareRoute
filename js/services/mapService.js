@@ -2004,39 +2004,7 @@ out center tags;`;
           : emptyFeatureCollection()
       );
 
-      const primaryCoords = Array.isArray(route?.points) && route.points.length > 1
-        ? route.points.map(toLngLat)
-        : [];
-      map.getSource?.(SOURCE_IDS.primaryRoute)?.setData?.(
-        primaryCoords.length > 1
-          ? {
-              type: "FeatureCollection",
-              features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: primaryCoords } }]
-            }
-          : emptyFeatureCollection()
-      );
-
-      const trafficFeatures = [];
-      if (this.trafficEnabled && Array.isArray(route?.steps)) {
-        route.steps.forEach((step) => {
-          if (!Array.isArray(step.points) || step.points.length < 2) return;
-          if (step.congestion !== "Heavy" && step.congestion !== "Moderate") return;
-          trafficFeatures.push({
-            type: "Feature",
-            properties: { color: step.congestion === "Heavy" ? "#EF4444" : "#F59E0B" },
-            geometry: { type: "LineString", coordinates: step.points.map(toLngLat) }
-          });
-        });
-      }
-      map.getSource?.(SOURCE_IDS.trafficRoute)?.setData?.({
-        type: "FeatureCollection",
-        features: trafficFeatures
-      });
-
-      map.getSource?.(SOURCE_IDS.routeArrows)?.setData?.({
-        type: "FeatureCollection",
-        features: buildTurnArrowFeatures(route)
-      });
+      this.syncActiveRouteSources();
     }
 
     if (fitBounds && !this.isNavigating && Array.isArray(route?.points) && route.points.length > 1) {
@@ -2044,6 +2012,97 @@ out center tags;`;
     }
 
     this.updateMapVehicle();
+  },
+
+  sliceRemainingRoutePoints(points, progress) {
+    if (!Array.isArray(points) || points.length < 2) {
+      return Array.isArray(points) ? points.slice() : [];
+    }
+    const p = clamp(finite(progress, 0), 0, 1);
+    if (p <= 0) return points.slice();
+    if (p >= 1) return [];
+
+    const pose = this.positionAt(points, p);
+    const tail = points.slice(pose.segmentIndex + 1);
+    return [{ lat: pose.lat, lng: pose.lng }, ...tail];
+  },
+
+  syncActiveRouteSources(progressOverride = null) {
+    const map = this.map;
+    if (!map || !this.mapStyleReady) return;
+
+    const route = this.currentNavigation?.primary;
+    const fullPoints = Array.isArray(route?.points) ? route.points : [];
+    const activeProgress = progressOverride !== null
+      ? clamp(finite(progressOverride, 0), 0, 1)
+      : clamp(finite(this.visualProgress ?? this.currentNavigation?.progress, 0), 0, 1);
+    const shouldTrim = Boolean(this.isNavigating && activeProgress > 0);
+
+    const activePoints = shouldTrim
+      ? this.sliceRemainingRoutePoints(fullPoints, activeProgress)
+      : fullPoints;
+    const primaryCoords = activePoints.length > 1 ? activePoints.map(toLngLat) : [];
+    map.getSource?.(SOURCE_IDS.primaryRoute)?.setData?.(
+      primaryCoords.length > 1
+        ? {
+            type: "FeatureCollection",
+            features: [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: primaryCoords } }]
+          }
+        : emptyFeatureCollection()
+    );
+
+    const steps = Array.isArray(route?.steps) ? route.steps : [];
+    const remainingSteps = [];
+    if (steps.length) {
+      if (!shouldTrim) {
+        remainingSteps.push(...steps);
+      } else {
+        const totalStepKm = steps.reduce((sum, st) => sum + Math.max(0, finite(st.distanceKm, 0)), 0);
+        const traveledKm = activeProgress * totalStepKm;
+        let cursorKm = 0;
+        steps.forEach((step) => {
+          const segKm = Math.max(0, finite(step.distanceKm, 0));
+          const stepStartKm = cursorKm;
+          const stepEndKm = cursorKm + segKm;
+          cursorKm = stepEndKm;
+          if (totalStepKm > 0 && stepEndKm <= traveledKm) return;
+          if (totalStepKm > 0 && stepStartKm < traveledKm && segKm > 0 && Array.isArray(step.points) && step.points.length > 1) {
+            const localFrac = clamp((traveledKm - stepStartKm) / segKm, 0, 1);
+            const clippedPts = this.sliceRemainingRoutePoints(step.points, localFrac);
+            if (clippedPts.length > 1) {
+              remainingSteps.push({ ...step, points: clippedPts });
+            }
+          } else {
+            remainingSteps.push(step);
+          }
+        });
+      }
+    }
+
+    const trafficFeatures = [];
+    if (this.trafficEnabled) {
+      remainingSteps.forEach((step) => {
+        if (!Array.isArray(step.points) || step.points.length < 2) return;
+        if (step.congestion !== "Heavy" && step.congestion !== "Moderate") return;
+        trafficFeatures.push({
+          type: "Feature",
+          properties: { color: step.congestion === "Heavy" ? "#EF4444" : "#F59E0B" },
+          geometry: { type: "LineString", coordinates: step.points.map(toLngLat) }
+        });
+      });
+    }
+    map.getSource?.(SOURCE_IDS.trafficRoute)?.setData?.({
+      type: "FeatureCollection",
+      features: trafficFeatures
+    });
+
+    const arrowSourceRoute = activePoints.length > 1
+      ? { points: activePoints, steps: remainingSteps }
+      : { points: [], steps: [] };
+    map.getSource?.(SOURCE_IDS.routeArrows)?.setData?.({
+      type: "FeatureCollection",
+      features: buildTurnArrowFeatures(arrowSourceRoute)
+    });
   },
 
   renderOffline(container, options = {}) {
@@ -2201,11 +2260,11 @@ out center tags;`;
   positionAt(points, progress) {
     if (!Array.isArray(points) || points.length < 2) {
       const fallback = points?.[0] || STARTING_POINTS[0];
-      return { lat: fallback.lat, lng: fallback.lng, bearingDeg: 0 };
+      return { lat: fallback.lat, lng: fallback.lng, bearingDeg: 0, segmentIndex: 0 };
     }
     const lengths = points.slice(1).map((point, index) => distanceKm(points[index], point));
     const total = lengths.reduce((sum, length) => sum + length, 0);
-    if (!total) return { lat: points[0].lat, lng: points[0].lng, bearingDeg: 0 };
+    if (!total) return { lat: points[0].lat, lng: points[0].lng, bearingDeg: 0, segmentIndex: 0 };
 
     const segmentBearing = (idx) => {
       const origin = points[idx];
@@ -2231,13 +2290,14 @@ out center tags;`;
         return {
           lat: a.lat + (b.lat - a.lat) * fraction,
           lng: a.lng + (b.lng - a.lng) * fraction,
-          bearingDeg: segmentBearing(index)
+          bearingDeg: segmentBearing(index),
+          segmentIndex: index
         };
       }
       remaining -= lengths[index];
     }
     const last = points[points.length - 1];
-    return { lat: last.lat, lng: last.lng, bearingDeg: segmentBearing(points.length - 2) };
+    return { lat: last.lat, lng: last.lng, bearingDeg: segmentBearing(points.length - 2), segmentIndex: Math.max(0, points.length - 2) };
   },
 
   updateProgress(progress) {
@@ -2419,6 +2479,7 @@ out center tags;`;
     this.lastCameraUpdateAt = 0;
     this.cameraTransitionUntil = 0;
     this.cameraBearingDeg = null;
+    this.syncActiveRouteSources(0);
     this.updateMapVehicle();
     if (this.map) {
       this.map.easeTo?.({
@@ -2491,6 +2552,9 @@ out center tags;`;
     }
 
     if (this.mapStyleReady) {
+      if (this.isNavigating) {
+        this.syncActiveRouteSources();
+      }
       if (this.liveGpsPosition) {
         const radius = clamp(finite(this.liveGpsPosition.accuracy, 20), 10, 500);
         this.map.getSource?.(SOURCE_IDS.gpsAccuracy)?.setData?.(createCirclePolygonGeoJSON(point, radius));
