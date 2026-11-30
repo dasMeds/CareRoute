@@ -8,6 +8,44 @@ import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 const transportStatuses = ["Dispatched", "En Route", "Arriving Soon", "Handed Over"];
 const safeNumber = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 
+const maneuverSvg = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+const MANEUVER_ICONS = Object.freeze({
+  straight: maneuverSvg('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'),
+  left: maneuverSvg('<polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/>'),
+  right: maneuverSvg('<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>'),
+  slightLeft: maneuverSvg('<path d="M7 17V7h10"/><path d="M17 17 7 7"/>'),
+  slightRight: maneuverSvg('<path d="M7 7h10v10"/><path d="M7 17 17 7"/>'),
+  sharpLeft: maneuverSvg('<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'),
+  sharpRight: maneuverSvg('<polyline points="15 10 20 15 15 20"/><path d="M4 4v7a4 4 0 0 0 4 4h12"/>'),
+  uturn: maneuverSvg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H13"/>'),
+  roundabout: maneuverSvg('<path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.64 5.64A9 9 0 0 1 20 12"/><path d="M18.36 18.36A9 9 0 0 1 4 12"/>'),
+  merge: maneuverSvg('<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9h0a3 3 0 0 0 3-3"/>'),
+  fork: maneuverSvg('<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-7"/><path d="m8 11 4 4 4-4"/>'),
+  arrive: maneuverSvg('<path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>')
+});
+
+function maneuverIconMarkup(step) {
+  const maneuver = String(step?.maneuver || "").toLowerCase();
+  const type = String(step?.maneuverType || maneuver.split("-")[0] || "continue").toLowerCase();
+  const rawModifier = step?.maneuverModifier || (maneuver.startsWith("turn-") ? maneuver.slice(5) : "");
+  const modifier = String(rawModifier).replace(/-/g, " ").toLowerCase();
+  if (type === "arrive") return MANEUVER_ICONS.arrive;
+  if (["roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary"].includes(type)) return MANEUVER_ICONS.roundabout;
+  if (type === "merge") return MANEUVER_ICONS.merge;
+  if (type === "fork") return MANEUVER_ICONS.fork;
+  const modifierIcons = {
+    left: "left",
+    right: "right",
+    "slight left": "slightLeft",
+    "slight right": "slightRight",
+    "sharp left": "sharpLeft",
+    "sharp right": "sharpRight",
+    uturn: "uturn",
+    straight: "straight"
+  };
+  return MANEUVER_ICONS[modifierIcons[modifier]] || MANEUVER_ICONS.straight;
+}
+
 export function renderRescue() {
   return `
     <section class="page" data-role-page="rescue">
@@ -100,9 +138,8 @@ export function initRescue(app) {
     const instruction = document.querySelector("#currentInstruction");
     if (!instruction || !routeResult?.primary?.steps?.length) return;
     const direction = routeResult.primary.steps[Math.min(stepIndex, routeResult.primary.steps.length - 1)];
-    const arrow = direction.maneuver.includes("left") ? "↰" : direction.maneuver.includes("right") ? "↱" : "↑";
     instruction.innerHTML = `
-      <span class="maneuver-icon" aria-hidden="true">${arrow}</span>
+      <span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(direction)}</span>
       <div>
         <small>NEXT STEP</small>
         <strong>${securityService.sanitize(direction.instruction)}</strong>
@@ -142,7 +179,7 @@ export function initRescue(app) {
         <div class="current-instruction" id="currentInstruction"></div>
         <ol class="step-list directions-list" id="directionsList">${routeResult.primary.steps.map((step, index) => `
           <li class="${index === stepIndex ? "current-step" : ""}" data-direction-step="${index}">
-            <span class="maneuver-icon" aria-hidden="true">${step.maneuver.includes("left") ? "↰" : step.maneuver.includes("right") ? "↱" : "↑"}</span>
+            <span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(step)}</span>
             <span>${securityService.sanitize(step.instruction)}<small>${securityService.sanitize(step.road)} · ${step.distanceKm.toFixed(1)} km</small></span>
           </li>`).join("")}</ol>
         ${routeActions()}
@@ -194,7 +231,7 @@ export function initRescue(app) {
           <div class="metric"><span>Progress</span><strong>${Math.round(progress * 100)}%</strong></div>
         </div>
         <div class="occupancy"><div class="occupancy-fill" style="width:${Math.round(progress * 100)}%"></div></div>
-        <div class="current-instruction"><span class="maneuver-icon">↑</span><div><small>UP NEXT</small><strong>${currentStep?.instruction || "Arrived at facility"}</strong></div></div>
+        <div class="current-instruction"><span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(currentStep)}</span><div><small>UP NEXT</small><strong>${currentStep?.instruction || "Arrived at facility"}</strong></div></div>
         <div class="transport-steps">${transportStatuses.map((status, index) => {
           const currentIndex = transportStatuses.indexOf(currentStatus);
           return `<div class="transport-step ${index <= currentIndex ? "active" : ""}">${status}</div>`;
@@ -241,7 +278,7 @@ export function initRescue(app) {
     document.querySelectorAll("[data-direction-step]").forEach((item, index) => item.classList.toggle("current-step", index === stepIndex));
     const direction = routeResult.primary.steps[stepIndex];
     const instruction = document.querySelector("#currentInstruction");
-    if (instruction) instruction.innerHTML = `<span class="maneuver-icon">${direction.maneuver.includes("left") ? "↰" : direction.maneuver.includes("right") ? "↱" : "↑"}</span><div><small>TURN-BY-TURN</small><strong>${securityService.sanitize(direction.instruction)}</strong><small>${securityService.sanitize(direction.road)} · ${direction.distanceKm.toFixed(1)} km</small></div>`;
+    if (instruction) instruction.innerHTML = `<span class="maneuver-icon" aria-hidden="true">${maneuverIconMarkup(direction)}</span><div><small>TURN-BY-TURN</small><strong>${securityService.sanitize(direction.instruction)}</strong><small>${securityService.sanitize(direction.road)} · ${direction.distanceKm.toFixed(1)} km</small></div>`;
     renderNavigationSummary();
     const status = progress >= 1 ? transportStatuses[3] : progress >= .85 ? transportStatuses[2] : progress > 0 ? transportStatuses[1] : transportStatuses[0];
     setTransportStatus(status);

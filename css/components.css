@@ -906,11 +906,22 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--blue);
-  color: var(--white);
+  background: #0284c7;
+  color: #ffffff;
   font-size: 18px;
   font-weight: 900;
   line-height: 1;
+}
+
+.maneuver-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.directions-list li:not(.current-step) .maneuver-icon {
+  background: #e0f2fe;
+  color: #0369a1;
 }
 
 .step-list {
