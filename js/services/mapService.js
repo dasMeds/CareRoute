@@ -22,18 +22,23 @@ const SOURCE_IDS = Object.freeze({
   altRoute: "careroute-alt-route",
   primaryRoute: "careroute-primary-route",
   trafficRoute: "careroute-traffic-route",
+  routeArrows: "careroute-route-arrows",
   gpsAccuracy: "careroute-gps-accuracy"
 });
 
 const LAYER_IDS = Object.freeze({
   satellite: "careroute-satellite-layer",
+  buildings3d: "careroute-3d-buildings",
   gpsAccuracyFill: "careroute-gps-accuracy-fill",
   gpsAccuracyLine: "careroute-gps-accuracy-line",
   altRoute: "careroute-alt-route-line",
   routeCasing: "careroute-route-casing",
   routeCore: "careroute-route-core",
-  trafficRoute: "careroute-traffic-line"
+  trafficRoute: "careroute-traffic-line",
+  routeArrows: "careroute-route-arrows-layer"
 });
+
+const ROUTE_ARROW_IMAGE_ID = "careroute-turn-arrow";
 
 function getMapLibre() {
   if (typeof window !== "undefined" && window.maplibregl) {
@@ -384,19 +389,108 @@ export function createHospitalPin(photoUrl, clinicName = "Hospital", status = "d
   return { className: "hospital-marker-host", html: `<button type="button" class="custom-hospital-pin">${pinInnerHtml}</button>`, title: safeName };
 }
 
-export function createUserLocationIcon(bearingDeg = 0) {
+export function createUserLocationIcon(bearingDeg = 0, isNavigating = false) {
   const angle = finite(bearingDeg, 0);
-  const arrowIcon = `<img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true">`;
-  const innerHtml = `<div class="user-location-pin"><div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)">${arrowIcon}</div></div></div>`;
+  const innerHtml = isNavigating
+    ? `<div class="nav-chevron-puck" aria-hidden="true">
+        <span class="nav-chevron-halo"></span>
+        <svg class="nav-chevron-svg" width="44" height="44" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="careRouteNavPuckGrad" x1="22" y1="4" x2="22" y2="38" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#38BDF8"/>
+              <stop offset="100%" stop-color="#2563EB"/>
+            </linearGradient>
+          </defs>
+          <path d="M22 4L37 36L22 29.5L7 36L22 4Z" fill="url(#careRouteNavPuckGrad)" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/>
+        </svg>
+      </div>`
+    : `<div class="user-location-pin"><div class="user-location-marker"><span class="user-location-pulse" aria-hidden="true"></span><div class="user-location-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><img src="${escapeHTML(USER_LOCATION_ICON_URL)}" alt="" aria-hidden="true"></div></div></div>`;
 
   if (typeof document !== "undefined" && typeof document.createElement === "function") {
     const hostEl = document.createElement("div");
-    hostEl.className = "user-marker-host";
+    hostEl.className = isNavigating ? "user-marker-host is-navigating" : "user-marker-host";
     hostEl.innerHTML = innerHtml;
     return hostEl;
   }
 
-  return { className: "user-marker-host", html: innerHtml };
+  return { className: isNavigating ? "user-marker-host is-navigating" : "user-marker-host", html: innerHtml };
+}
+
+export function buildTurnArrowFeatures(route) {
+  const features = [];
+  const points = Array.isArray(route?.points) ? route.points : [];
+  if (points.length < 2) return features;
+
+  const placed = [];
+  const pushArrow = (pt, bearing) => {
+    if (!pt || !Number.isFinite(bearing)) return;
+    const tooClose = placed.some((existing) => distanceKm(existing, pt) < 0.08);
+    if (tooClose) return;
+    placed.push(pt);
+    features.push({
+      type: "Feature",
+      properties: { bearing: Number(bearing.toFixed(1)) },
+      geometry: { type: "Point", coordinates: toLngLat(pt) }
+    });
+  };
+
+  if (Array.isArray(route?.steps)) {
+    route.steps.forEach((step, idx) => {
+      if (idx === 0) return;
+      const stepPts = Array.isArray(step?.points) ? step.points : [];
+      if (stepPts.length < 2) return;
+      const startPt = stepPts[0];
+      const nextPt = stepPts.find((p, i) => i > 0 && distanceKm(startPt, p) > 0.005) || stepPts[1];
+      pushArrow(startPt, computeBearingDeg(startPt, nextPt));
+    });
+  }
+
+  let accumKm = 0;
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1];
+    const curr = points[i];
+    const next = points[i + 1];
+    accumKm += distanceKm(prev, curr);
+    const b1 = computeBearingDeg(prev, curr);
+    const b2 = computeBearingDeg(curr, next);
+    const turnDelta = Math.abs((((b2 - b1) % 360) + 540) % 360 - 180);
+    if (turnDelta >= 22 || accumKm >= 0.35) {
+      pushArrow(curr, b2);
+      accumKm = 0;
+    }
+  }
+
+  return features;
+}
+
+function registerRouteArrowImage(activeMap) {
+  if (!activeMap || typeof activeMap.hasImage !== "function" || activeMap.hasImage(ROUTE_ARROW_IMAGE_ID)) return;
+  if (typeof document === "undefined" || typeof document.createElement !== "function") return;
+  const size = 36;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx) return;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.shadowColor = "rgba(15, 23, 42, 0.42)";
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1;
+  ctx.strokeStyle = "#FFFFFF";
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(10, 23);
+  ctx.lineTo(18, 12);
+  ctx.lineTo(26, 23);
+  ctx.stroke();
+  ctx.restore();
+
+  const imageData = ctx.getImageData(0, 0, size, size);
+  activeMap.addImage?.(ROUTE_ARROW_IMAGE_ID, imageData, { pixelRatio: 2 });
 }
 
 function normalizeHospitalName(name) {
@@ -591,8 +685,12 @@ export const mapService = {
   toLngLat,
   fetchWikipediaHospitalPhoto,
   vehicleMarker: null,
+  vehicleMarkerNavMode: false,
   vehicleHeadingDeg: null,
   visualProgress: 0,
+  isNavigating: false,
+  isFollowingUser: true,
+  lastCameraUpdateAt: 0,
   forceOffline: false,
   renderToken: 0,
   routeCalculationToken: 0,
@@ -831,11 +929,19 @@ export const mapService = {
       this.vehicleMarker.remove?.();
       this.vehicleMarker = null;
     }
+    this.vehicleMarkerNavMode = false;
     if (this.originTrailMarker) {
       this.originTrailMarker.remove?.();
       this.originTrailMarker = null;
     }
+    if (this.progressAnimation) {
+      cancelAnimationFrame(this.progressAnimation);
+      this.progressAnimation = null;
+    }
     this.vehicleHeadingDeg = null;
+    this.isNavigating = false;
+    this.isFollowingUser = true;
+    this.lastCameraUpdateAt = 0;
     this.mapStyleReady = false;
     this.activeCardHospital = null;
     if (this.map) {
@@ -1556,7 +1662,7 @@ out center tags;`;
       );
     }
 
-    for (const sourceId of [SOURCE_IDS.gpsAccuracy, SOURCE_IDS.altRoute, SOURCE_IDS.primaryRoute, SOURCE_IDS.trafficRoute]) {
+    for (const sourceId of [SOURCE_IDS.gpsAccuracy, SOURCE_IDS.altRoute, SOURCE_IDS.primaryRoute, SOURCE_IDS.trafficRoute, SOURCE_IDS.routeArrows]) {
       if (!activeMap.getSource?.(sourceId)) {
         activeMap.addSource?.(sourceId, { type: "geojson", data: emptyFeatureCollection() });
       }
@@ -1593,7 +1699,7 @@ out center tags;`;
         type: "line",
         source: SOURCE_IDS.primaryRoute,
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#1E3A8A", "line-width": 11, "line-opacity": 0.92 }
+        paint: { "line-color": "#1e3a8a", "line-width": 12, "line-opacity": 0.94 }
       });
     }
     if (!activeMap.getLayer?.(LAYER_IDS.routeCore)) {
@@ -1602,7 +1708,7 @@ out center tags;`;
         type: "line",
         source: SOURCE_IDS.primaryRoute,
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#0EA5E9", "line-width": 6, "line-opacity": 1 }
+        paint: { "line-color": "#2563eb", "line-width": 8, "line-opacity": 1 }
       });
     }
     if (!activeMap.getLayer?.(LAYER_IDS.trafficRoute)) {
@@ -1611,8 +1717,49 @@ out center tags;`;
         type: "line",
         source: SOURCE_IDS.trafficRoute,
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ["get", "color"], "line-width": 6, "line-opacity": 0.96 }
+        paint: { "line-color": ["get", "color"], "line-width": 8, "line-opacity": 0.96 }
       });
+    }
+
+    registerRouteArrowImage(activeMap);
+    if (!activeMap.getLayer?.(LAYER_IDS.routeArrows)) {
+      activeMap.addLayer?.({
+        id: LAYER_IDS.routeArrows,
+        type: "symbol",
+        source: SOURCE_IDS.routeArrows,
+        layout: {
+          "icon-image": ROUTE_ARROW_IMAGE_ID,
+          "icon-size": 0.78,
+          "icon-rotate": ["get", "bearing"],
+          "icon-rotation-alignment": "map",
+          "icon-pitch-alignment": "map",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true
+        }
+      });
+    }
+
+    if (!activeMap.getLayer?.("building-3d") && !activeMap.getLayer?.(LAYER_IDS.buildings3d)) {
+      const buildingLayer = styleLayers.find((layer) => layer["source-layer"] === "building" && layer.source);
+      if (buildingLayer?.source) {
+        activeMap.addLayer?.(
+          {
+            id: LAYER_IDS.buildings3d,
+            type: "fill-extrusion",
+            source: buildingLayer.source,
+            "source-layer": "building",
+            minzoom: 14.5,
+            layout: { visibility: "none" },
+            paint: {
+              "fill-extrusion-color": "#cbd5e1",
+              "fill-extrusion-height": ["coalesce", ["get", "render_height"], ["get", "height"], 12],
+              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], ["get", "min_height"], 0],
+              "fill-extrusion-opacity": 0.62
+            }
+          },
+          firstSymbolId
+        );
+      }
     }
 
     this.applyBaseStyleVisibility(activeMap);
@@ -1626,8 +1773,12 @@ out center tags;`;
       if (activeMap.getLayer?.(LAYER_IDS.satellite)) {
         activeMap.setLayoutProperty?.(LAYER_IDS.satellite, "visibility", normalizedStyle === "satellite" ? "visible" : "none");
       }
+      const show3dBuildings = normalizedStyle === "street" && ((activeMap.getPitch?.() ?? 0) > 1 || this.isNavigating);
       if (activeMap.getLayer?.("building-3d")) {
-        activeMap.setLayoutProperty?.("building-3d", "visibility", normalizedStyle === "satellite" ? "none" : "visible");
+        activeMap.setLayoutProperty?.("building-3d", "visibility", show3dBuildings ? "visible" : "none");
+      }
+      if (activeMap.getLayer?.(LAYER_IDS.buildings3d)) {
+        activeMap.setLayoutProperty?.(LAYER_IDS.buildings3d, "visibility", show3dBuildings ? "visible" : "none");
       }
     }
 
@@ -1741,6 +1892,19 @@ out center tags;`;
     });
 
     activeMap.on?.("zoomend", syncZoomLabels);
+    activeMap.on?.("pitchend", () => {
+      if (this.map !== activeMap) return;
+      this.applyBaseStyleVisibility(activeMap);
+    });
+    const handleManualCameraGesture = () => {
+      if (this.map !== activeMap) return;
+      if (this.isNavigating && this.isFollowingUser) {
+        this.isFollowingUser = false;
+        this.emitNavigationFollowState();
+      }
+    };
+    activeMap.on?.("dragstart", handleManualCameraGesture);
+    activeMap.on?.("rotatestart", handleManualCameraGesture);
     activeMap.on?.("click", () => this.closeHospitalCard());
 
     syncZoomLabels();
@@ -1789,7 +1953,7 @@ out center tags;`;
     });
   },
 
-  frameRouteBounds(points, { animate = true } = {}) {
+  frameRouteBounds(points, { animate = true, pitch = 0, bearing = 0 } = {}) {
     const maplibregl = getMapLibre();
     const map = this.map;
     if (!map || !maplibregl?.LngLatBounds || !Array.isArray(points) || points.length < 2) return;
@@ -1807,9 +1971,10 @@ out center tags;`;
 
     map.fitBounds?.(bounds, {
       padding,
-      pitch: 45,
+      pitch,
+      bearing,
       maxZoom: 15.8,
-      duration: animate ? 900 : 0
+      duration: animate ? 850 : 0
     });
   },
 
@@ -1863,10 +2028,15 @@ out center tags;`;
         type: "FeatureCollection",
         features: trafficFeatures
       });
+
+      map.getSource?.(SOURCE_IDS.routeArrows)?.setData?.({
+        type: "FeatureCollection",
+        features: buildTurnArrowFeatures(route)
+      });
     }
 
-    if (fitBounds && Array.isArray(route?.points) && route.points.length > 1) {
-      this.frameRouteBounds(route.points, { animate: true });
+    if (fitBounds && !this.isNavigating && Array.isArray(route?.points) && route.points.length > 1) {
+      this.frameRouteBounds(route.points, { animate: true, pitch: 0, bearing: 0 });
     }
 
     this.updateMapVehicle();
@@ -2088,10 +2258,32 @@ out center tags;`;
     this.progressAnimation = requestAnimationFrame(animate);
   },
 
-  updateMapVehicle() {
-    const maplibregl = getMapLibre();
-    if (!this.map || !maplibregl?.Marker) return;
+  emitNavigationFollowState() {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("careroute:navigation-follow", {
+        detail: {
+          isNavigating: this.isNavigating,
+          isFollowingUser: this.isFollowingUser
+        }
+      })
+    );
+  },
 
+  getNavigationCameraPadding() {
+    const height = this.container?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 720);
+    if (height >= 480) {
+      return { top: 220, bottom: 160, left: 0, right: 0 };
+    }
+    return {
+      top: Math.round(height * 0.36),
+      bottom: Math.round(height * 0.24),
+      left: 0,
+      right: 0
+    };
+  },
+
+  getCurrentNavigationPose() {
     const points = this.currentNavigation?.primary?.points;
     const fallbackStart = this.currentNavigation?.start || this.options?.start || null;
     const destination = this.currentNavigation?.destination || this.options?.destination || null;
@@ -2102,9 +2294,14 @@ out center tags;`;
     const point = this.liveGpsPosition
       ? { lat: this.liveGpsPosition.lat, lng: this.liveGpsPosition.lng }
       : routePose || fallbackStart;
-    if (!point) return;
+    if (!point) return null;
 
-    const hasGpsHeading = Number.isFinite(Number(this.liveGpsPosition?.heading)) && this.liveGpsPosition?.heading !== null;
+    const hasGpsHeading =
+      this.liveGpsPosition?.heading !== null &&
+      this.liveGpsPosition?.heading !== undefined &&
+      Number.isFinite(Number(this.liveGpsPosition.heading)) &&
+      Number(this.liveGpsPosition.speedMps ?? 1) > 0.5;
+
     const rawBearing = hasGpsHeading
       ? Number(this.liveGpsPosition.heading)
       : routePose && Number.isFinite(routePose.bearingDeg)
@@ -2112,6 +2309,86 @@ out center tags;`;
         : destination
           ? computeBearingDeg(point, destination)
           : 0;
+
+    return { point, rawBearing };
+  },
+
+  followChaseCamera(point, bearingDeg, { duration = 300, force = false } = {}) {
+    if (!this.map || !this.isNavigating || (!this.isFollowingUser && !force) || !point) return;
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (!force && now - this.lastCameraUpdateAt < 240) return;
+    this.lastCameraUpdateAt = now;
+
+    this.map.easeTo?.({
+      center: toLngLat(point),
+      zoom: 17.5,
+      pitch: 60,
+      bearing: finite(bearingDeg, 0),
+      padding: this.getNavigationCameraPadding(),
+      duration,
+      essential: true
+    });
+  },
+
+  startNavigationCamera({ duration = 850 } = {}) {
+    this.isNavigating = true;
+    this.isFollowingUser = true;
+    this.lastCameraUpdateAt = 0;
+    this.closeHospitalCard();
+    if (this.map && this.mapStyleReady) {
+      this.applyBaseStyleVisibility(this.map);
+    }
+    this.updateMapVehicle({ forceCamera: true, cameraDuration: duration });
+    this.emitNavigationFollowState();
+  },
+
+  recenterChaseCamera({ duration = 500 } = {}) {
+    if (!this.isNavigating) {
+      this.recenter();
+      return;
+    }
+    this.isFollowingUser = true;
+    this.lastCameraUpdateAt = 0;
+    const pose = this.getCurrentNavigationPose();
+    if (pose) {
+      this.followChaseCamera(pose.point, this.vehicleHeadingDeg ?? pose.rawBearing, {
+        duration,
+        force: true
+      });
+    }
+    this.emitNavigationFollowState();
+  },
+
+  stopNavigationCamera({ fitOverview = true } = {}) {
+    this.isNavigating = false;
+    this.isFollowingUser = true;
+    this.lastCameraUpdateAt = 0;
+    this.updateMapVehicle();
+    if (this.map) {
+      this.map.easeTo?.({
+        pitch: 0,
+        bearing: 0,
+        padding: { top: 0, bottom: 0, left: 0, right: 0 },
+        duration: 650
+      });
+      const routePoints = this.currentNavigation?.primary?.points;
+      if (fitOverview && Array.isArray(routePoints) && routePoints.length > 1) {
+        this.frameRouteBounds(routePoints, { animate: true, pitch: 0, bearing: 0 });
+      }
+      if (this.mapStyleReady) {
+        this.applyBaseStyleVisibility(this.map);
+      }
+    }
+    this.emitNavigationFollowState();
+  },
+
+  updateMapVehicle({ forceCamera = false, cameraDuration = 300 } = {}) {
+    const maplibregl = getMapLibre();
+    if (!this.map || !maplibregl?.Marker) return;
+
+    const pose = this.getCurrentNavigationPose();
+    if (!pose) return;
+    const { point, rawBearing } = pose;
 
     if (this.vehicleHeadingDeg === null || !Number.isFinite(this.vehicleHeadingDeg)) {
       this.vehicleHeadingDeg = rawBearing;
@@ -2121,17 +2398,40 @@ out center tags;`;
     }
 
     const lngLat = toLngLat(point);
-    if (!this.vehicleMarker) {
-      const element = createUserLocationIcon(this.vehicleHeadingDeg);
-      this.vehicleMarker = new maplibregl.Marker({ element, anchor: "center" })
+    const shouldBeNavMode = Boolean(this.isNavigating);
+    if (!this.vehicleMarker || this.vehicleMarkerNavMode !== shouldBeNavMode) {
+      this.vehicleMarker?.remove?.();
+      const element = createUserLocationIcon(this.vehicleHeadingDeg, shouldBeNavMode);
+      const markerOptions = shouldBeNavMode
+        ? {
+            element,
+            anchor: "center",
+            pitchAlignment: "map",
+            rotationAlignment: "map",
+            rotation: this.vehicleHeadingDeg
+          }
+        : { element, anchor: "center" };
+      this.vehicleMarker = new maplibregl.Marker(markerOptions)
         .setLngLat(lngLat)
         .addTo(this.map);
+      this.vehicleMarkerNavMode = shouldBeNavMode;
     } else {
       this.vehicleMarker.setLngLat(lngLat);
-      const arrowEl = this.vehicleMarker.getElement?.()?.querySelector?.(".user-location-arrow");
-      if (arrowEl) {
-        arrowEl.style.transform = `rotate(${this.vehicleHeadingDeg.toFixed(1)}deg)`;
+      if (shouldBeNavMode) {
+        this.vehicleMarker.setRotation?.(this.vehicleHeadingDeg);
+      } else {
+        const arrowEl = this.vehicleMarker.getElement?.()?.querySelector?.(".user-location-arrow");
+        if (arrowEl) {
+          arrowEl.style.transform = `rotate(${this.vehicleHeadingDeg.toFixed(1)}deg)`;
+        }
       }
+    }
+
+    if (this.isNavigating && (this.isFollowingUser || forceCamera)) {
+      this.followChaseCamera(point, this.vehicleHeadingDeg, {
+        duration: cameraDuration,
+        force: forceCamera
+      });
     }
 
     if (this.mapStyleReady) {
@@ -2145,10 +2445,14 @@ out center tags;`;
   },
 
   recenter() {
+    if (this.isNavigating) {
+      this.recenterChaseCamera();
+      return;
+    }
     const routePoints = this.currentNavigation?.primary?.points;
     if (this.map) {
       if (Array.isArray(routePoints) && routePoints.length > 1) {
-        this.frameRouteBounds(routePoints, { animate: true });
+        this.frameRouteBounds(routePoints, { animate: true, pitch: 0, bearing: 0 });
       } else {
         const point = this.liveGpsPosition || this.currentNavigation?.start || this.options?.start || {
           lat: VALENZUELA_CENTER_LNGLAT[1],
@@ -2157,8 +2461,9 @@ out center tags;`;
         this.map.flyTo?.({
           center: toLngLat(point),
           zoom: 14.5,
-          pitch: 45,
-          duration: 850
+          pitch: 0,
+          bearing: 0,
+          duration: 800
         });
       }
     } else if (this.canvas) {

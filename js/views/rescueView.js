@@ -85,6 +85,7 @@ export function renderRescue() {
           <div class="panel-body" id="rescueRoutePanel"></div>
         </aside>
       </div>
+      <button type="button" class="nav-recenter-pill" id="navRecenterPill" aria-label="Re-center navigation camera" hidden>${mobileIcon("locate-fixed", 16)}<span>Re-center</span></button>
       <div class="mobile-map-controls" role="group" aria-label="Map controls">
         <button type="button" class="mobile-map-control voice-mute-button" id="mobileVoiceMute" data-voice-mute aria-label="Mute voice navigation" aria-pressed="false" title="Voice navigation on">${mobileIcon("volume-2", 20)}</button>
         <button type="button" class="mobile-map-control" data-mobile-map-gps aria-label="Re-center on GPS location" title="Re-center GPS">${mobileIcon("locate-fixed", 20)}</button>
@@ -192,9 +193,9 @@ export function initRescue(app) {
     const muted = voiceNavigator.isMuted();
     return `
       <div class="navigation-controls">
-        <button type="button" class="primary-button" id="navigationToggle">${navigationState === "running" ? "Pause Navigation" : "Start Navigation"}</button>
+        <button type="button" class="primary-button" id="navigationToggle">${navigationState === "running" ? "Pause Navigation" : "Start Route"}</button>
         <button type="button" class="secondary-button" id="stepForward">Step Forward</button>
-        <button type="button" class="secondary-button" id="resetRoute">Reset Route</button>
+        <button type="button" class="secondary-button" id="resetRoute">${navigationState === "running" || mapService.isNavigating ? "End Route" : "Reset Route"}</button>
         <button type="button" class="secondary-button voice-mute-inline ${muted ? "is-muted" : ""}" id="voiceMuteToggle" data-voice-mute aria-label="${muted ? "Unmute" : "Mute"} voice navigation" aria-pressed="${muted}" title="${muted ? "Voice muted" : "Voice navigation on"}">${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span></button>
       </div>`;
   }
@@ -368,6 +369,26 @@ export function initRescue(app) {
   mobileBanner.addEventListener("click", (event) => {
     if (event.target.closest("[data-sheet-expand]")) setRoutePanelCollapsed(false);
   });
+  const navRecenterPill = document.querySelector("#navRecenterPill");
+  const syncRecenterPill = (isNavigating, isFollowingUser) => {
+    if (!navRecenterPill) return;
+    const shouldShow = Boolean(isNavigating && !isFollowingUser);
+    navRecenterPill.hidden = !shouldShow;
+    navRecenterPill.classList.toggle("is-visible", shouldShow);
+  };
+  navRecenterPill?.addEventListener("click", () => {
+    mapService.recenterChaseCamera();
+  });
+  const handleNavigationFollow = (event) => {
+    if (!map.isConnected || app.currentRole !== "rescue") {
+      window.removeEventListener("careroute:navigation-follow", handleNavigationFollow);
+      return;
+    }
+    syncRecenterPill(event.detail?.isNavigating, event.detail?.isFollowingUser);
+  };
+  window.addEventListener("careroute:navigation-follow", handleNavigationFollow);
+  syncRecenterPill(mapService.isNavigating, mapService.isFollowingUser);
+
   document.querySelector("#mobileVoiceMute").addEventListener("click", toggleVoiceMute);
   document.querySelector("[data-mobile-map-gps]").addEventListener("click", acquireGps);
   document.querySelector("[data-mobile-map-layer]").addEventListener("click", (event) => {
@@ -431,6 +452,8 @@ export function initRescue(app) {
     if (progress >= 1) {
       navigationState = "complete";
       pauseNavigation(false);
+      mapService.stopGpsTracking();
+      mapService.stopNavigationCamera({ fitOverview: true });
       if (!arrivalSpoken) {
         arrivalSpoken = true;
         voiceNavigator.announceArrival(destination.name);
@@ -470,12 +493,18 @@ export function initRescue(app) {
     stepIndex = Math.min(stepsCount - 1, Math.floor(activeProgress * stepsCount));
     lastSpokenStepIndex = stepIndex;
     const remainingEta = Math.max(1, Math.ceil(routeResult.primary.eta * (1 - activeProgress)));
+    if (document.querySelector("#rescueStart")?.value === "gps") {
+      mapService.startGpsTracking();
+    }
+    mapService.startNavigationCamera({ duration: 850 });
     voiceNavigator.announceStart(destination.name, remainingEta, routeResult.primary.steps[stepIndex]);
     renderPanel();
     timer = setInterval(() => {
       if (!map.isConnected || app.currentRole !== "rescue") {
         pauseNavigation(false);
         voiceNavigator.cancel();
+        mapService.stopGpsTracking();
+        mapService.stopNavigationCamera({ fitOverview: false });
         return;
       }
       const progress = Math.min(1, (mapService.currentNavigation?.progress || 0) + increment);
@@ -504,11 +533,13 @@ export function initRescue(app) {
   function resetNavigation() {
     pauseNavigation(false);
     voiceNavigator.cancel();
+    mapService.stopGpsTracking();
     navigationState = "idle";
     stepIndex = 0;
     lastSpokenStepIndex = -1;
     arrivalSpoken = false;
     mapService.updateProgress(0);
+    mapService.stopNavigationCamera({ fitOverview: true });
     setTransportStatus(transportStatuses[0]);
     securityService.audit("NAVIGATION_RESET", "rescue", `Route reset for ${destination.name}`);
     renderPanel();
