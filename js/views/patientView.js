@@ -2,6 +2,7 @@ import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { createVoiceSearchController } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
@@ -31,6 +32,7 @@ export function renderPatient() {
           <span class="mobile-search-icon">${mobileIcon("search", 18)}</span>
           <input id="patientSearch" type="search" placeholder="Search facility, address, or specialty" aria-label="Search facilities">
           <button type="button" class="mobile-search-clear" aria-label="Clear facility search" hidden>${mobileIcon("x", 16)}</button>
+          <button type="button" class="voice-search-button" id="patientVoiceSearch" data-voice-search aria-label="Voice search facilities" aria-pressed="false" title="Voice search">${mobileIcon("mic", 17)}</button>
           <button type="button" class="mobile-triage-button" data-open-triage>${mobileIcon("shield", 18)}<span>Triage</span></button>
         </div>
         <div class="mobile-filter-pills" role="group" aria-label="Quick facility filters">
@@ -45,8 +47,9 @@ export function renderPatient() {
         <div class="filter-select"><select id="patientSort" aria-label="Sort facilities"><option value="recommended">Recommended</option><option value="closest">Closest · fastest ETA</option><option value="least-occupied">Least occupied</option></select></div>
       </div>
       <div class="toolbar map-workflow-bar">
-        <label class="inline-field">Starting point
-          <select id="patientStart"><option value="gps">My Current GPS Location</option>${mapService.startingPoints.map((point, index) => `<option value="${index}">${securityService.sanitize(point.name)}</option>`).join("")}</select>
+        <label class="inline-field start-point-field" aria-label="Starting point">
+          <span class="start-pin-icon" aria-hidden="true">${mobileIcon("map-pin", 16)}</span>
+          <select id="patientStart" aria-label="Starting point"><option value="gps">My Current GPS Location</option>${mapService.startingPoints.map((point, index) => `<option value="${index}">${securityService.sanitize(point.name)}</option>`).join("")}</select>
         </label>
         <span class="traffic-note">Route services receive coordinates only. Do not enter identifying patient details in notes.</span>
       </div>
@@ -211,21 +214,22 @@ export function initPatient(app) {
     const specialty = filter === "trauma" && traumaAvailable ? "Trauma" : "";
     setSelectDropdownValue(categorySelect, category);
     setSelectDropdownValue(specialtySelect, specialty);
+    document.querySelectorAll("[data-quick-filter]").forEach((item) => {
+      const isActive = item.dataset.quickFilter === filter;
+      item.classList.toggle("is-active", isActive);
+      item.setAttribute("aria-pressed", String(isActive));
+    });
     renderList();
   }
 
   document.querySelectorAll("[data-quick-filter]").forEach((button) => {
     button.addEventListener("click", () => {
       applyQuickFilter(button.dataset.quickFilter);
-      document.querySelectorAll("[data-quick-filter]").forEach((item) => {
-        const isActive = item === button;
-        item.classList.toggle("is-active", isActive);
-        item.setAttribute("aria-pressed", String(isActive));
-      });
     });
   });
   const patientSearch = document.querySelector("#patientSearch");
   const clearSearchButton = document.querySelector(".mobile-search-clear");
+  const voiceSearchButton = document.querySelector("#patientVoiceSearch");
   patientSearch.addEventListener("input", () => {
     clearSearchButton.hidden = !patientSearch.value;
   });
@@ -234,6 +238,23 @@ export function initPatient(app) {
     clearSearchButton.hidden = true;
     patientSearch.focus();
     renderList();
+  });
+  createVoiceSearchController({
+    inputEl: patientSearch,
+    buttonEl: voiceSearchButton,
+    onTranscript: (transcript, matchedFilter) => {
+      clearSearchButton.hidden = !patientSearch.value;
+      if (matchedFilter) {
+        applyQuickFilter(matchedFilter);
+      } else {
+        renderList();
+      }
+      if (transcript) {
+        app.toast(`Voice search: "${transcript}"`);
+      }
+    },
+    onUnsupported: (message) => app.toast(message),
+    onError: (message) => app.toast(message)
   });
   document.querySelector("[data-mobile-map-gps]").addEventListener("click", useGps);
   document.querySelector("[data-mobile-map-layer]").addEventListener("click", (event) => {

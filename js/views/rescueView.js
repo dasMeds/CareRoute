@@ -2,6 +2,7 @@ import { icon, mobileIcon } from "../../assets/icons.js";
 import { mapService } from "../services/mapService.js";
 import { storageService } from "../services/storageService.js";
 import { securityService } from "../services/securityService.js";
+import { VoiceNavigator } from "../services/voiceService.js";
 import { setSelectDropdownValue } from "../components/selectDropdown.js";
 import { attachMobileSheetDrag } from "../components/mobileSheet.js";
 
@@ -85,6 +86,7 @@ export function renderRescue() {
         </aside>
       </div>
       <div class="mobile-map-controls" role="group" aria-label="Map controls">
+        <button type="button" class="mobile-map-control voice-mute-button" id="mobileVoiceMute" data-voice-mute aria-label="Mute voice navigation" aria-pressed="false" title="Voice navigation on">${mobileIcon("volume-2", 20)}</button>
         <button type="button" class="mobile-map-control" data-mobile-map-gps aria-label="Re-center on GPS location" title="Re-center GPS">${mobileIcon("locate-fixed", 20)}</button>
         <button type="button" class="mobile-map-control ${mapService.mapStyle === "satellite" ? "is-active" : ""}" data-mobile-map-layer aria-label="Switch map layer" aria-pressed="${mapService.mapStyle === "satellite"}" title="Map layer">${mobileIcon("layers", 20)}</button>
         <button type="button" class="mobile-map-control" data-mobile-sheet-toggle aria-label="Open route overview" aria-expanded="false" title="Route overview">${mobileIcon("route", 20)}</button>
@@ -100,10 +102,13 @@ export function initRescue(app) {
   let timer = null;
   let navigationState = "idle";
   let stepIndex = 0;
+  let lastSpokenStepIndex = -1;
+  let arrivalSpoken = false;
   let activeTriageId = null;
   let lastTransportWriteAt = 0;
   let routeRequest = 0;
   let mobileBannerMarkup = "";
+  const voiceNavigator = new VoiceNavigator();
   const map = document.querySelector("#rescueMap");
   const panel = document.querySelector("#rescueRoutePanel");
   const summary = document.querySelector("#navigationSummary");
@@ -156,12 +161,42 @@ export function initRescue(app) {
     if (saved) lastTransportWriteAt = Date.now();
   }
 
+  function syncVoiceMuteButtons() {
+    const muted = voiceNavigator.isMuted();
+    const label = muted ? "Unmute voice navigation" : "Mute voice navigation";
+    const title = muted ? "Voice muted" : "Voice navigation on";
+    const mobileButton = document.querySelector("#mobileVoiceMute");
+    if (mobileButton) {
+      mobileButton.innerHTML = mobileIcon(muted ? "volume-x" : "volume-2", 20);
+      mobileButton.classList.toggle("is-muted", muted);
+      mobileButton.setAttribute("aria-pressed", String(muted));
+      mobileButton.setAttribute("aria-label", label);
+      mobileButton.title = title;
+    }
+    const desktopButton = document.querySelector("#voiceMuteToggle");
+    if (desktopButton) {
+      desktopButton.innerHTML = `${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span>`;
+      desktopButton.classList.toggle("is-muted", muted);
+      desktopButton.setAttribute("aria-pressed", String(muted));
+      desktopButton.setAttribute("aria-label", label);
+      desktopButton.title = title;
+    }
+  }
+
+  function toggleVoiceMute() {
+    const muted = voiceNavigator.toggleMute();
+    syncVoiceMuteButtons();
+    app.toast(muted ? "Voice navigation muted." : "Voice navigation enabled.");
+  }
+
   function routeActions() {
+    const muted = voiceNavigator.isMuted();
     return `
       <div class="navigation-controls">
         <button type="button" class="primary-button" id="navigationToggle">${navigationState === "running" ? "Pause Navigation" : "Start Navigation"}</button>
         <button type="button" class="secondary-button" id="stepForward">Step Forward</button>
         <button type="button" class="secondary-button" id="resetRoute">Reset Route</button>
+        <button type="button" class="secondary-button voice-mute-inline ${muted ? "is-muted" : ""}" id="voiceMuteToggle" data-voice-mute aria-label="${muted ? "Unmute" : "Mute"} voice navigation" aria-pressed="${muted}" title="${muted ? "Voice muted" : "Voice navigation on"}">${mobileIcon(muted ? "volume-x" : "volume-2", 16)}<span>${muted ? "Muted" : "Voice"}</span></button>
       </div>`;
   }
 
@@ -239,6 +274,7 @@ export function initRescue(app) {
     document.querySelector("#navigationToggle")?.addEventListener("click", toggleNavigation);
     document.querySelector("#stepForward")?.addEventListener("click", stepForward);
     document.querySelector("#resetRoute")?.addEventListener("click", resetNavigation);
+    document.querySelector("#voiceMuteToggle")?.addEventListener("click", toggleVoiceMute);
     renderNavigationSummary();
   }
 
@@ -333,6 +369,7 @@ export function initRescue(app) {
   mobileBanner.addEventListener("click", (event) => {
     if (event.target.closest("[data-sheet-expand]")) setRoutePanelCollapsed(false);
   });
+  document.querySelector("#mobileVoiceMute").addEventListener("click", toggleVoiceMute);
   document.querySelector("[data-mobile-map-gps]").addEventListener("click", acquireGps);
   document.querySelector("[data-mobile-map-layer]").addEventListener("click", (event) => {
     const nextStyle = mapService.mapStyle === "satellite" ? "street" : "satellite";
@@ -349,6 +386,9 @@ export function initRescue(app) {
     const request = ++routeRequest;
     const wasRunning = navigationState === "running";
     pauseNavigation();
+    voiceNavigator.cancel();
+    lastSpokenStepIndex = -1;
+    arrivalSpoken = false;
     let result = await mapService.calculateRoute(start, destination);
     if (request !== routeRequest) return;
     if (wasRunning && (destination.available <= 0 || destination.status === "Full / Diverting")) {
@@ -380,6 +420,7 @@ export function initRescue(app) {
   function syncProgress() {
     const progress = mapService.currentNavigation?.progress || 0;
     const stepsCount = Math.max(1, routeResult.primary.steps.length);
+    const previousStepIndex = stepIndex;
     stepIndex = Math.min(stepsCount - 1, Math.floor(progress * stepsCount));
     document.querySelectorAll("[data-direction-step]").forEach((item, index) => item.classList.toggle("current-step", index === stepIndex));
     const direction = routeResult.primary.steps[stepIndex];
@@ -391,8 +432,15 @@ export function initRescue(app) {
     if (progress >= 1) {
       navigationState = "complete";
       pauseNavigation(false);
+      if (!arrivalSpoken) {
+        arrivalSpoken = true;
+        voiceNavigator.announceArrival(destination.name);
+      }
       securityService.audit("TRANSPORT_HANDOVER", "rescue", `${destination.name} reached`);
       renderPanel();
+    } else if (stepIndex !== previousStepIndex && stepIndex !== lastSpokenStepIndex) {
+      lastSpokenStepIndex = stepIndex;
+      voiceNavigator.announceStep(direction);
     }
   }
 
@@ -400,21 +448,37 @@ export function initRescue(app) {
     if (!routeResult) return;
     if (navigationState === "running") {
       pauseNavigation();
+      voiceNavigator.cancel();
       navigationState = "paused";
       setTransportStatus(transportStatuses[Math.min(3, Math.floor((mapService.currentNavigation.progress || 0) * 4))]);
       renderPanel();
       return;
     }
     navigationState = "running";
+    arrivalSpoken = false;
     if (window.matchMedia("(max-width: 1023px)").matches) setRoutePanelCollapsed(true);
-    if ((mapService.currentNavigation?.progress || 0) >= 1) mapService.updateProgress(0);
+    if ((mapService.currentNavigation?.progress || 0) >= 1) {
+      mapService.updateProgress(0);
+      stepIndex = 0;
+    }
     setTransportStatus(transportStatuses[1]);
     securityService.audit("NAVIGATION_STARTED", "rescue", `${destination.name}, ${routeResult.primary.distanceKm} km`);
     const prior = mapService.currentNavigation?.progress || 0;
     const increment = 1 / 28;
     if (prior === 0) mapService.updateProgress(0.005);
+    const activeProgress = mapService.currentNavigation?.progress || 0;
+    const stepsCount = Math.max(1, routeResult.primary.steps.length);
+    stepIndex = Math.min(stepsCount - 1, Math.floor(activeProgress * stepsCount));
+    lastSpokenStepIndex = stepIndex;
+    const remainingEta = Math.max(1, Math.ceil(routeResult.primary.eta * (1 - activeProgress)));
+    voiceNavigator.announceStart(destination.name, remainingEta, routeResult.primary.steps[stepIndex]);
     renderPanel();
     timer = setInterval(() => {
+      if (!map.isConnected || app.currentRole !== "rescue") {
+        pauseNavigation(false);
+        voiceNavigator.cancel();
+        return;
+      }
       const progress = Math.min(1, (mapService.currentNavigation?.progress || 0) + increment);
       mapService.updateProgress(progress);
       syncProgress();
@@ -440,8 +504,11 @@ export function initRescue(app) {
 
   function resetNavigation() {
     pauseNavigation(false);
+    voiceNavigator.cancel();
     navigationState = "idle";
     stepIndex = 0;
+    lastSpokenStepIndex = -1;
+    arrivalSpoken = false;
     mapService.updateProgress(0);
     setTransportStatus(transportStatuses[0]);
     securityService.audit("NAVIGATION_RESET", "rescue", `Route reset for ${destination.name}`);
